@@ -1,3 +1,41 @@
+# reactextract 0.6.0.9011 (development)
+
+- Adds the REACT Clinical Study generator. `react_clinical()`
+  returns the Clinical Study's wrangled release, the nested list saved as
+  `ge_lc_wrangled.rds`: synthetic tables from `react_synthetic()`, or the real
+  list from the new `react_wrangled()` source, which can also be checked
+  against a profile's inventory. Synthetic tables copy the inventory's table
+  paths, column names, order and classes, including tables covering the whole
+  REACT study (generated for every synthetic person), a branch for registrants
+  who weren't REACT participants, tables whose row count is suppressed (no
+  rows) and date limits. The cohort is drawn from the source's synthetic
+  people, and each `subject_id` is a nine-digit number made from the person's
+  `SUBJECT_ID`. Values follow the profile's distributions within sex, age
+  group, long COVID group, main-cohort membership and the other anchors;
+  columns of one table follow its rank correlations; follow-up values are
+  correlated with baseline values; dates in different tables follow the
+  profiled intervals; tables of one visit nest; and placeholder dates are kept.
+- `react_clinical_omics()` returns synthetic omics files for the same cohort,
+  each shaped like the object read from the real file (proteomics tables in
+  wide, long and stacked layouts, metabolomics tables, tximport lists of
+  RNA-seq matrices, genotype and autoantibody tables). Samples go to people
+  with the matching availability flag; values follow each platform's low-rank
+  structure and feature quantiles, with tables of the same measurements
+  sharing values.
+- `react_clinical_profile()` can also read one checked candidate of the
+  clinical inventory kit (v1.2) from a local folder
+  (`REACTEXTRACT_CLINICAL_PROFILE`) and records the kit version that wrote
+  it. Long proteomics tables take the source files' column order,
+  proteomics reference tables (name lookup, summaries) hold the generated
+  protein names, and placeholder dates appear at the counted rates. Tests use
+  an invented candidate. `inst/CLINICAL_SYNTHETIC.md` sets out the design and
+  what is still open.
+- Adds `clinical-profile-v1` (formally approved for release on 5 November
+  2026), so `react_clinical()` and `react_clinical_omics()` work without a
+  local candidate: `react_clinical_profile()` returns it by default, after
+  checking its approval record and pinned SHA-256; a local candidate stays
+  available for development.
+  `scripts/clinical/` builds the profile from the kit's v1.2 candidate (only
 # reactextract 0.7.0
 
 The first release since 0.5.6. It brings together development versions
@@ -469,7 +507,7 @@ These changes affect only `version = "v6"`, which stays experimental.
 - Bundles the shared harmonisation notes and exposes both the human-readable
   notes and exact reviewed decision tables from R.
 - Uses the full topic-prefixed concept ID for every one-column harmonised output.
-  Genuine multi-item columns use the consistent
+  Multi-item columns use the consistent
   `concept_id__field__EXACT_RAW_FIELD` form; contributing names remain in
   `column_dictionary` instead of making harmonised names unwieldy.
 
@@ -480,8 +518,8 @@ These changes affect only `version = "v6"`, which stays experimental.
 - Keeps the 18 pre-existing-condition concepts on their approved scientific
   transforms; other concepts use transparent source-preserving coding from the
   shared wiki dictionary.
-- Uses one concept column when there is at most one field per round. Genuine
-  multi-item concepts retain separate `concept__field__EXACT_RAW_FIELD` component
+- Uses one concept column when there is at most one field per round.
+  Multi-item concepts retain separate `concept__field__EXACT_RAW_FIELD` component
   columns so simultaneous answers are never overwritten or arbitrarily
   coalesced.
 - Adds `column_dictionary` to explain every cleaned output column and its
