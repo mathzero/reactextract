@@ -384,9 +384,20 @@ captured.
 list saved as `ge_lc_wrangled.rds`: synthetic tables from `react_synthetic()`
 and the real list from `react_wrangled()`, with the same table paths, columns
 and types. `react_clinical_omics()` returns synthetic omics files for the same
-people. Both need a Clinical Study profile, and none is bundled yet, so they
-aren't ready for general use. See
-[`inst/CLINICAL_SYNTHETIC.md`](inst/CLINICAL_SYNTHETIC.md) for the design.
+people, each shaped like the object read from the real file. Both use the
+bundled, approved `clinical-profile-v1`:
+
+```r
+source <- react_synthetic(seed = 1L)
+gelc   <- react_clinical(source)
+omics  <- react_clinical_omics(source, sources = c("proteomics", "lipids"))
+```
+
+At full size all omics sources take about half a minute and 7 GB of memory
+(10 GB while they are generated), so choose `sources` or a smaller `n` where
+you can. See
+[`inst/CLINICAL_SYNTHETIC.md`](inst/CLINICAL_SYNTHETIC.md) for the design and
+what is still open.
 
 ## What the synthetic data capture
 

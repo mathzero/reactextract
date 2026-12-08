@@ -43,10 +43,11 @@ react_wrangled <- function(path) {
 #' This is a first version. Values follow the profile's distributions within
 #' sex, age group, long COVID group, main-cohort membership and the other
 #' anchors, and columns of one table follow its rank correlations; a person's
-#' tables share their anchors and identifiers. Baseline to follow-up
-#' stability, availability patterns and timing between tables are not yet
-#' modelled. See `inst/CLINICAL_SYNTHETIC.md`. **Synthetic data are for
-#' learning and writing code, not for findings.**
+#' tables share their anchors and identifiers. Follow-up values are correlated
+#' with the same person's baseline values, dates in different tables follow
+#' the profile's intervals between them, and tables of one visit nest. See
+#' `inst/CLINICAL_SYNTHETIC.md` for what is still open. **Synthetic data are
+#' for learning and writing code, not for findings.**
 #'
 #' @param source A source from [react_synthetic()] or [react_wrangled()].
 #' @param tables `"all"`, or paths in the list such as `"registration_data"`

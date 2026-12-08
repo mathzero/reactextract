@@ -66,8 +66,9 @@ reactextract \code{SUBJECT_ID}.
 This is a first version. Values follow the profile's distributions within
 sex, age group, long COVID group, main-cohort membership and the other
 anchors, and columns of one table follow its rank correlations; a person's
-tables share their anchors and identifiers. Baseline to follow-up
-stability, availability patterns and timing between tables are not yet
-modelled. See \code{inst/CLINICAL_SYNTHETIC.md}. \strong{Synthetic data are for
-learning and writing code, not for findings.}
+tables share their anchors and identifiers. Follow-up values are correlated
+with the same person's baseline values, dates in different tables follow
+the profile's intervals between them, and tables of one visit nest. See
+\code{inst/CLINICAL_SYNTHETIC.md} for what is still open. \strong{Synthetic data are
+for learning and writing code, not for findings.}
 }

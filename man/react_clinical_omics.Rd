@@ -10,7 +10,8 @@ react_clinical_omics(
   profile = NULL,
   n = NULL,
   people = NULL,
-  seed = NULL
+  seed = NULL,
+  progress = interactive()
 )
 }
 \arguments{
@@ -38,6 +39,10 @@ in \code{source}. Only adults with a recorded sex are drawn.}
 seed. The same source, profile, people, \code{n} and seed always give the same
 tables, whichever \code{tables} are requested, and the global random number
 state is left unchanged.}
+
+\item{progress}{Show progress: the cohort, then each source and each of
+its objects, with elapsed time. Defaults to on in interactive R sessions
+and off in scripts.}
 }
 \value{
 A named list by source.
@@ -52,16 +57,29 @@ proteomics tables, or a tximport list of RNA-seq matrices).
 }
 \details{
 Samples go to people with the matching availability flag, drawn from the
-profile's availability patterns. Values come from each platform's low-rank
-structure and feature quantiles; tables that hold the same measurements
-(such as raw and normalised values, or one platform's rows in a table that
-stacks several) share samples and values. A follow-up sample is correlated
-with the same person's baseline sample feature by feature.
+profile's availability patterns. As many people as in the real file have
+samples at both visits, and a column recording the visit (such as
+\code{timepoint}) holds each sample's own visit. Values come from each
+platform's low-rank structure and feature quantiles; tables that hold the
+same measurements (such as raw and normalised values, or one platform's
+rows in a table that stacks several) share samples and values. A follow-up
+sample is correlated with the same person's baseline sample feature by
+feature. In long tables, columns describing a protein (names, gene names,
+UniProt IDs) have one value per protein, and identifiers such as plates
+repeat across samples.
+
+At the profile's full size, all sources together take about half a minute
+and 7 GB of memory (proteomics 3.8 GB, the RNA-seq matrices 3 GB), and
+about 10 GB while they are generated. Use \code{n} or \code{sources} for less. Each
+call first extracts the source's synthetic people; to generate sources in
+separate calls, extract them once with
+\code{react_extract(source, families = "people-households/demographics")} and
+pass the result as \code{people}.
 
 This is a first version, with known gaps listed in
-\code{inst/CLINICAL_SYNTHETIC.md}: the order of columns in long tables isn't
-known, RNA-seq matrices have only the profiled genes, and lookup tables
-that weren't profiled are left out. There is no real-data path: in the
-secure environment, read the files themselves. \strong{Synthetic data are for
-learning and writing code, not for findings.}
+\code{inst/CLINICAL_SYNTHETIC.md}: RNA-seq matrices have only the profiled genes
+and their samples don't link to people, quality-control samples aren't
+generated, and lookup tables that weren't profiled are left out. There is
+no real-data path: in the secure environment, read the files themselves.
+\strong{Synthetic data are for learning and writing code, not for findings.}
 }

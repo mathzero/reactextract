@@ -166,17 +166,20 @@
   if (sum(counts) == 0 || n == 0L) return(NULL)
   shapes <- overall$level[counts > 0]
   shape <- shapes[sample.int(length(shapes), n, replace = TRUE, prob = counts[counts > 0])]
+  # one shape at a time, in order of first appearance, one character position
+  # at a time; positions are pasted as vectors, not row by row
   fill <- function(shape) {
     out <- character(length(shape))
-    for (s in unique(shape)) {
+    groups <- split(seq_along(shape), factor(shape, levels = unique(shape)))
+    for (s in names(groups)) {
       chars <- strsplit(s, "", fixed = TRUE)[[1L]]
-      at <- which(shape == s)
-      parts <- matrix(rep(chars, each = length(at)), length(at))
+      at <- groups[[s]]
+      parts <- lapply(chars, rep, times = length(at))
       for (j in seq_along(chars)) {
-        if (chars[[j]] == "A") parts[, j] <- sample(LETTERS, length(at), replace = TRUE)
-        if (chars[[j]] == "9") parts[, j] <- sample(0:9, length(at), replace = TRUE)
+        if (chars[[j]] == "A") parts[[j]] <- sample(LETTERS, length(at), replace = TRUE)
+        if (chars[[j]] == "9") parts[[j]] <- sample(0:9, length(at), replace = TRUE)
       }
-      out[at] <- apply(parts, 1L, paste, collapse = "")
+      out[at] <- if (length(parts) == 0L) "" else do.call(paste0, parts)
     }
     out
   }

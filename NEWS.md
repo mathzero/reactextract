@@ -1,3 +1,40 @@
+# reactextract 0.7.0.9000
+
+## Synthetic Clinical Study omics
+
+- `react_clinical_omics()` gains `progress` (on by default in interactive
+  sessions), which reports the cohort, each source and each of its objects
+  with elapsed time, as `react_extract()` does. `sources` and `progress` are
+  checked.
+- It is about five times faster: all ten sources at the profile's full size
+  took 172 seconds and now take about 30 (proteomics alone 132 seconds, now 7),
+  and proteomics needs 6 GB at the peak instead of 9 GB. Random identifiers
+  are pasted as vectors, long tables are built column by column, large
+  matrices are filled in place, and each person's linked identifiers are made
+  once per call.
+- A column recording the visit in an omics samples table (such as
+  `timepoint`) holds each sample's own visit; it was drawn at random.
+- As many people have samples at both visits as in the real files: all Olink
+  samples come in pairs (148 of 1,250 follow-up samples had a baseline
+  sample), and 1,280 Alamar (was 354) and 515 lipid (was 80) follow-up samples
+  have one. Follow-up samples are drawn first and the profile's number of them
+  get a baseline sample too.
+- In long proteomics tables, a protein keeps one name, gene name and UniProt
+  ID (they varied row by row: about 280 UniProt IDs for each Olink protein),
+  a plate belongs to a sample, and plates and wells repeat across samples, as
+  does a person's Olink `u_passcode`. The stacked table's proteins and the
+  kit's rounding of counts to 5 are now allowed for when deciding which
+  columns describe a protein. The proteomics tables take 3.8 GB at full size
+  instead of 4.6 GB.
+- These changes give different synthetic omics files from 0.7.0 for the same
+  seed.
+- The help for `react_clinical()` and `react_clinical_omics()`, the README and
+  `inst/CLINICAL_SYNTHETIC.md` no longer say that the profile isn't bundled,
+  that visit stability, availability and timing aren't modelled, or that long
+  tables' column order isn't known. They give the time and memory a full run
+  needs, how to reuse the synthetic people across calls, and what is still
+  open.
+
 # reactextract 0.7.0
 
 The first release since 0.5.6. It brings together development versions

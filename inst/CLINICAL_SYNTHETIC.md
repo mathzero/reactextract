@@ -1,9 +1,9 @@
-# Synthetic REACT Clinical Study data (draft design)
+# Synthetic REACT Clinical Study data
 
-Status: draft, 5 November 2026. The generator runs on the bundled profile
-`clinical-profile-v1` (formally approved for release on 5 November 2026), on
-a local inventory candidate (`clinical-inventory-v1.2`) for development, or on
-invented fixtures in the tests.
+Status: first version, updated 8 December 2026. The generator runs on the
+bundled profile `clinical-profile-v1` (formally approved for release on 5
+November 2026), on a local inventory candidate (`clinical-inventory-v1.2`) for
+development, or on invented fixtures in the tests.
 
 `react_clinical()` returns the REACT Clinical Study's wrangled release: the
 nested list that the canonical wrangling pipeline saves as
@@ -234,7 +234,28 @@ that shares a word with the platform's name, otherwise the flag with the
 fewest people that still covers the samples wanted (so RNA-seq samples come
 from people flagged in the sequencing manifests, a superset as in the real
 data, and genotypes from people with a genome). Flags are matched by their
-names in the profile; none is written in the code.
+names in the profile; none is written in the code. Where the flagged people
+are too few, others of the main cohort (or follow-up group) are drawn at
+random.
+
+**Visit pairs.** The kit profiles baseline and follow-up availability as
+separate groups of patterns, so the flags alone give few people samples at
+both visits
+(148 of the 1,250 Olink follow-up samples, against all 1,250 in the real
+file). A samples table's baseline and follow-up sample counts less its people
+(`03_tables.csv`) give the number with both: follow-up samples are drawn
+first, that many of them get a baseline sample too (those with the baseline
+flag first), and the other baseline samples go to people without a follow-up
+sample. Olink samples therefore all come in pairs, and nearly every Alamar,
+LC-MS, metabolomics and lipid follow-up sample has a baseline sample, as in
+the real files.
+
+**Visit columns.** A samples table's column that records the visit (such as
+`timepoint`, "First visit" or "Second visit") is recognised by its counts: a
+categorical column with two released levels whose counts are the platform's
+baseline and follow-up sample counts (to the kit's rounding). It holds each
+sample's own visit; where both visits have the same count, the first level in
+the kit's order is the baseline.
 
 **Values.** For each platform, `33_omics_eigen.csv` and `34_omics_loadings.csv`
 summarise the correlation of rank-based normal scores by up to ten components.
@@ -268,8 +289,14 @@ values as the platform tables, split by its platform column.
 - Long tables: one row per sample and feature. The kit profiles them as
   sample-level and row-level columns; `04b_source_columns.csv` (kit v1.2)
   then gives the source table's column order and classes. A row-level column
-  with no more distinct values than there are features describes the feature
-  (one value per feature); the rest vary by row.
+  that a samples table of the source also holds (such as a plate) describes
+  the sample (one value per sample). Otherwise a column with no more distinct
+  values than the whole table has features (all three platforms for the
+  stacked table, allowing for the kit's rounding to 5) describes the feature,
+  so a protein keeps one name, gene name and UniProt ID; the rest vary by
+  row. Identifiers and names that describe samples or vary by row are drawn
+  from as many distinct values as the profile gives (135 plates in the stacked
+  table), not one per row.
 - tximport lists: `abundance` (TPM, from the profile), `counts` (abundance
   times a length per gene, scaled to a library size per sample from
   `32_omics_samples.csv`), `length` and `countsFromAbundance`.
@@ -287,6 +314,22 @@ values as the platform tables, split by its platform column.
 
 Identifiers that share a name (ignoring case) with one in the wrangled list,
 such as a barcode, take the person's value from there, so the files link.
+Other identifiers of a samples table are unique per sample, except where the
+profile gives fewer distinct values than samples: with about as many as
+people (such as Olink's `u_passcode`) a person keeps one value, and otherwise
+(plates, wells) the samples share a pool of that many values.
+
+**Size and time.** At the profile's full size (13,415 registrants), all ten
+sources together take about half a minute and hold 7 GB: the proteomics
+tables 3.8 GB, the RNA-seq matrices 1.9 GB and 1.1 GB, the untargeted XCMS
+table 0.2 GB. Generating them needs about 10 GB at the peak (proteomics alone
+about 6 GB). Use `n` or `sources` for less.
+Every call first extracts the source's synthetic people (about 15 seconds for
+`react_synthetic()`'s default people); to generate sources in separate calls,
+extract them once with
+`react_extract(source, families = "people-households/demographics")` and pass
+the result as `people`. `progress = TRUE` (the default in interactive
+sessions) reports the cohort, each source and each object with elapsed time.
 
 **Not linked.** The untargeted XCMS table has no sample IDs, so it is
 generated unlinked: its samples belong to no one.
@@ -324,17 +367,27 @@ and shows labels only when 10 people share them. The generator:
   at least 10% of samples), and their samples don't yet link to people (the
   sequencing manifests, which map them, are workbooks and aren't generated).
   Component R² with visit, batch and anchors (`35_omics_r2.csv`), per-sample
-  missingness and non-numeric tokens aren't used yet. Sample-level columns
-  that record the visit are drawn independently of the sample's visit. Long
-  tables' columns that the kit's tables don't hold are missing.
-- **Memory.** At full scale the omics files take several gigabytes (the long
-  proteomics tables and RNA-seq matrices dominate). Use `n` or `sources`.
+  missingness and non-numeric tokens aren't used yet. Long tables' columns
+  that the kit's tables don't hold are missing. Only the samples the kit
+  mapped to cohort participants are generated, so samples it couldn't map
+  (such as quality-control samples) are left out: a metabolomics table has
+  12,235 rows where the real file has 14,680.
+- **Person attributes in sample tables.** Columns of a samples table other
+  than the anchors and linked identifiers (such as `gender`, `age_on_date` or
+  long COVID status) are drawn for each sample, so a person's baseline and
+  follow-up samples can disagree, and needn't match the wrangled list.
+  Where complementary suppression hides a large level (such as "M" in the
+  metabolomics tables' `GENDER`), that level is never generated (H09).
+- **Missing values across tables.** Where the same measurement appears in two
+  tables, its missing values are drawn separately for each. Only the lipids
+  table has missing values in `clinical-profile-v1`, so this doesn't arise
+  yet.
 - **Cohort selection.** Registrants are drawn from all synthetic adults, not
   only people with a positive test, and the population table's dates for
   people outside the cohort are drawn without regard to their synthetic test
   results.
 - **REACT-1/2 records.** The cohort's REACT-1/2 survey records are generated
   from their profile, not from `react_extract()` for the same people.
-- **Approval.** Build the compact profile, check it, and request approval for
-  bundling; then write a validation note comparing synthetic output with the
-  candidate's aggregates, as `scripts/hes/VALIDATION.md` does for HES.
+- **Validation.** `scripts/clinical/VALIDATION.md` compares synthetic output
+  with `clinical-profile-v1` (generated with 0.6.0.9011); it doesn't yet cover
+  long tables, visit pairs or RNA-seq.
