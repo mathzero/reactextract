@@ -380,14 +380,15 @@ make chosen diagnoses start on dates you simulate, see
 [`inst/HES_SYNTHETIC.md`](inst/HES_SYNTHETIC.md) for what is and is not
 captured.
 
-## REACT Clinical Study (in development)
+## REACT Clinical Study
 
 `react_clinical()` returns the Clinical Study's wrangled release, the nested
 list saved as `ge_lc_wrangled.rds`: synthetic tables from `react_synthetic()`
 and the real list from `react_wrangled()`, with the same table paths, columns
 and types. `react_clinical_omics()` returns synthetic omics files for the same
-people, each shaped like the object read from the real file. Both use the
-bundled, approved `clinical-profile-v1`:
+people, each shaped like the object read from the real file. Both run on the
+bundled profile `clinical-profile-v1`, formally approved for release on 5
+November 2026:
 
 ```r
 source <- react_synthetic(seed = 1L)
@@ -400,7 +401,7 @@ At full size all omics sources take about half a minute and 7 GB of memory
 you can. Both functions can also take a cohort you supply (each person's long
 COVID group, registration route and infection date) and a planted `signal`.
 See [`inst/CLINICAL_SYNTHETIC.md`](inst/CLINICAL_SYNTHETIC.md) for the design
-and what is still open.
+and what is not generated yet.
 
 ## Planting a known signal
 

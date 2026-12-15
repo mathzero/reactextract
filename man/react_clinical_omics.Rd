@@ -119,12 +119,14 @@ separate calls, extract them once with
 \code{react_extract(source, families = "people-households/demographics")} and
 pass the result as \code{people}.
 
-This is a first version, with known gaps listed in
-\code{inst/CLINICAL_SYNTHETIC.md}: RNA-seq matrices have only the profiled genes
-and their samples don't link to people, quality-control samples aren't
-generated, and lookup tables that weren't profiled are left out. There is
-no real-data path: in the secure environment, read the files themselves.
-\strong{Synthetic data are for learning and writing code, not for findings.}
+Long tables take the source files' column order and classes, and reference
+tables without people (such as the proteomics name lookup) are generated
+from their profiles. Known gaps are listed in \code{inst/CLINICAL_SYNTHETIC.md}:
+for example, RNA-seq matrices have only the profiled genes, and their
+samples aren't linked to people because the sequencing manifests aren't
+generated. There is no real-data path: in the secure environment, read the
+files themselves. \strong{Synthetic data are for learning and writing code, not
+for findings.}
 
 A \code{signal} can be planted in the features of a measurement group whose
 samples belong to people; \code{\link[=react_clinical_signal_targets]{react_clinical_signal_targets()}} lists the

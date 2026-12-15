@@ -1,9 +1,10 @@
 # Synthetic REACT Clinical Study data
 
-Status: first version, updated 8 December 2026. The generator runs on the
-bundled profile `clinical-profile-v1` (formally approved for release on 5
-November 2026), on a local inventory candidate (`clinical-inventory-v1.2`) for
-development, or on invented fixtures in the tests.
+Status: updated 8 December 2026. The generator runs on the bundled profile
+`clinical-profile-v1` (formally approved for release on 5 November 2026), on a
+local inventory candidate (`clinical-inventory-v1.2`) for development, or on
+invented fixtures in the tests. [Still open](#still-open) lists what it doesn't
+generate yet.
 
 `react_clinical()` returns the REACT Clinical Study's wrangled release: the
 nested list that the canonical wrangling pipeline saves as
@@ -579,6 +580,3 @@ and shows labels only when 10 people share them. The generator:
   don't follow the scores.
 - **REACT-1/2 records.** The cohort's REACT-1/2 survey records are generated
   from their profile, not from `react_extract()` for the same people.
-- **Validation.** `scripts/clinical/VALIDATION.md` compares synthetic output
-  with `clinical-profile-v1` (generated with 0.6.0.9011); it doesn't yet cover
-  long tables, visit pairs or RNA-seq.
