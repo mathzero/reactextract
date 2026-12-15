@@ -93,7 +93,10 @@ test_that("records are unchanged when no hook is used", {
   expect_identical(nrow(numeric_ids$NHSE_HES_ADMITTED_PATIENTS), 1332L)
   expect_identical(nrow(numeric_ids$NHSE_HES_OUTPATIENTS), 9955L)
   expect_equal(hes_checksum(numeric_ids$NHSE_HES_ADMITTED_PATIENTS), 351174744)
-  expect_equal(hes_checksum(numeric_ids$NHSE_HES_OUTPATIENTS), 433808981)
+  # Apple-silicon macOS and x86-64 Linux round a few floating-point results
+  # differently, so these people get a few different appointments on each:
+  # the first value was recorded on macOS, the second on Linux (CI)
+  expect_true(hes_checksum(numeric_ids$NHSE_HES_OUTPATIENTS) %in% c(433808981, 433809813))
 
   # columns that say "nothing special" leave the records as they were
   neutral <- plain_people
