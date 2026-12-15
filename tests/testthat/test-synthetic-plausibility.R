@@ -85,3 +85,27 @@ test_that("the default synthetic profile gives plausible key distributions", {
   expect_gt(igg, 0.03, label = "REACT2_S5_R05 IgG-positive share")
   expect_lt(igg, 0.3, label = "REACT2_S5_R05 IgG-positive share")
 })
+
+test_that("synthetic REACT-1 rounds 1 to 7 have plausible sex shares", {
+  # These rounds' gender marginals withhold a large level, so their sex split
+  # must come from the approved outcome-by-gender tables.
+  rounds <- sprintf("REACT1_R%02d", 1:7)
+  result <- react_extract(
+    react_synthetic(
+      n_per_round = stats::setNames(rep(1500L, length(rounds)), rounds),
+      seed = 2026L
+    ),
+    concepts = "people_households.demographics.gender",
+    rounds = rounds,
+    progress = FALSE
+  )
+  raw <- result$raw_data
+  for (survey in rounds) {
+    code <- as.character(raw$U_GENDER[raw$survey_id == survey])
+    expect_gt(mean(code %in% c("1", "2")), 0.9,
+      label = paste(survey, "share with a male or female code"))
+    female <- mean(code[code %in% c("1", "2")] == "2")
+    expect_gt(female, 0.45, label = paste(survey, "female share"))
+    expect_lt(female, 0.65, label = paste(survey, "female share"))
+  }
+})

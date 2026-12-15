@@ -7,7 +7,9 @@
 # level, a blank (suppressed) cell isn't evidence of a rare level: the kit's
 # complementary suppression can blank a common one. It keeps the level's
 # overall share, and the released cells share the rest in their proportions;
-# nothing is reconstructed.
+# nothing is reconstructed. The exception is a column that records the anchor
+# itself, whose blank cells for the other anchor levels' labels are zeros
+# (see .clinical_mirror_zeros()).
 .clinical_draw_levels <- function(rows, strata, u) {
   overall <- rows[rows$stratum_var == "all", , drop = FALSE]
   overall <- overall[!is.na(overall$level), , drop = FALSE]
@@ -31,10 +33,12 @@
     within <- tapply(part$n_rows, list(part$stratum, factor(part$level, levels = levels)), sum)
     within[is.na(within)] <- 0
     released <- within > 0
-    blank_share <- as.vector((!released) %*% base)
+    mirrored <- .clinical_mirror_zeros(released)
+    blank_share <- as.vector((!released & !mirrored) %*% base)
     base_matrix <- matrix(base, nrow(within), length(base), byrow = TRUE)
     within_share <- within / pmax(rowSums(within), 1)
     probability <- ifelse(released, within_share * (1 - blank_share), base_matrix)
+    probability[mirrored] <- 0
     probability[rowSums(released) == 0 | blank_share >= 1, ] <- base_matrix[rowSums(released) == 0 | blank_share >= 1, ]
     shift <- log(probability) - log(base_matrix)
     dimnames(shift) <- dimnames(within)
@@ -49,10 +53,29 @@
   levels[index]
 }
 
-# Quantile function through the released quantiles, with linear tails a
-# quarter of the nearest step beyond the outermost ones. NULL when fewer than
-# two quantiles were released.
-.clinical_quantile_fun <- function(values, probs = .clinical_quantile_probs) {
+# A column that records an anchor itself (such as a gender column within
+# sex): within every anchor level that has a released cell, the only released
+# cell is the level with the anchor level's own label, for two or more anchor
+# levels. Its blank cells for another anchor level's label are then true zeros
+# (nobody of one sex has the other's label), not suppressed counts, so they
+# must not get the level's overall share. Returns those cells of `released`
+# (anchor levels by column levels) as TRUE.
+.clinical_mirror_zeros <- function(released) {
+  out <- released & FALSE
+  rows <- rownames(released)
+  with_cells <- which(rowSums(released) > 0)
+  if (length(with_cells) < 2L || !all(rows[with_cells] %in% colnames(released))) return(out)
+  own <- match(rows[with_cells], colnames(released))
+  if (any(rowSums(released[with_cells, , drop = FALSE]) != 1L) || !all(released[cbind(with_cells, own)])) return(out)
+  out[with_cells, own] <- TRUE
+  out[cbind(with_cells, own)] <- FALSE
+  out
+}
+
+# Knots of the quantile function through the released quantiles, with linear
+# tails a quarter of the nearest step beyond the outermost ones: probabilities
+# `p` and values `x`. NULL when fewer than two quantiles were released.
+.clinical_quantile_knots <- function(values, probs = .clinical_quantile_probs) {
   keep <- !is.na(values)
   values <- values[keep]
   probs <- probs[keep]
@@ -62,15 +85,25 @@
   low <- values[1L] - (values[2L] - values[1L]) / 4
   high <- values[k] + (values[k] - values[k - 1L]) / 4
   if (values[1L] >= 0) low <- max(low, 0)
-  x <- c(0, probs, 1)
-  y <- c(low, values, high)
+  list(p = c(0, probs, 1), x = c(low, values, high))
+}
+
+# Quantile function through those knots, or NULL
+.clinical_quantile_fun <- function(values, probs = .clinical_quantile_probs) {
+  knots <- .clinical_quantile_knots(values, probs)
+  if (is.null(knots)) return(NULL)
+  x <- knots$p
+  y <- knots$x
   function(u) stats::approx(x, y, xout = u, ties = "ordered")$y
 }
 
 # Numeric values at probabilities `u`: the overall quantile function plus
 # the anchors' shifts from it at the same probability, mapped back to the
-# overall quantiles by rank, then rounded and given missing codes as released
-.clinical_draw_numeric <- function(rows, strata, u) {
+# overall quantiles by rank, then rounded and given missing codes as released.
+# A planted signal (`mix`, from .clinical_signal_mix() for these rows) is
+# blended into the normal scores of the values' ranks, anchors included, and
+# the values are mapped back to the overall quantiles by rank once more.
+.clinical_draw_numeric <- function(rows, strata, u, mix = NULL) {
   overall <- rows[rows$stratum_var == "all", , drop = FALSE]
   if (nrow(overall) == 0L) return(NULL)
   overall <- overall[1L, , drop = FALSE]
@@ -100,6 +133,11 @@
     # quantiles by rank keeps the overall distribution while the anchors set
     # who is high or low (checked against the profile's anchored quantiles)
     x <- quantile((rank(x + shift, ties.method = "first") - 0.5) / length(x))
+  }
+  if (!is.null(mix) && length(x) > 0L) {
+    z <- stats::qnorm((rank(x, ties.method = "first") - 0.5) / length(x))
+    z <- .clinical_signal_blend(z, mix$g[, 1L], mix$noise, mix$total)
+    x <- quantile((rank(z, ties.method = "first") - 0.5) / length(x))
   }
   x <- pmin(pmax(x, quantile(0)), quantile(1))
 
@@ -238,9 +276,14 @@
 # the percentile of each person's baseline value per column and `rho` the
 # columns' rank correlations between visits. Percentiles of the columns named
 # in `keep` are returned in the "latent" attribute, for a follow-up table.
-# `only` limits the table to some of its columns.
+# `only` limits the table to some of its columns. `signal` plants a signal in
+# some numeric columns: `scores` (a matrix, one row per person of `people`)
+# and `loadings` (feature, score, loading) for this table. Where people have a
+# supplied onset date (`people$onset_date`), the table's onset and visit
+# dates follow it (see .clinical_onset_plan()).
 .clinical_table <- function(profile, table, people, rows, ids = list(), dates = list(), baseline = NULL,
-                            keep = character(), source = .clinical_release_source, n = NULL, only = NULL) {
+                            keep = character(), source = .clinical_release_source, n = NULL, only = NULL,
+                            signal = NULL) {
   columns <- .clinical_rows(profile$columns, table$table, source = source)
   columns <- columns[order(columns$position), , drop = FALSE]
   if (!is.null(only)) columns <- columns[columns$column %in% only, , drop = FALSE]
@@ -270,6 +313,9 @@
   shape_rows <- .clinical_rows(profile$id_shapes, from, source = source)
   anchor_columns <- profile$anchors
   latent <- matrix(rep(NA_real_, n * length(keep)), n, length(keep), dimnames = list(NULL, keep))
+  loaded <- if (is.null(signal) || is.null(rows)) character() else unique(signal$loadings$feature)
+  latent_noise <- list()
+  onset <- .clinical_onset_plan(table, columns, people, rows, dates)
 
   out <- vector("list", nrow(columns))
   names(out) <- columns$column
@@ -278,12 +324,34 @@
     name <- column$column
     class <- column$class
     u <- if (!is.null(copula) && name %in% colnames(copula)) copula[, name] else stats::runif(n)
+    mix <- NULL
+    if (name %in% loaded) {
+      part <- signal$loadings[signal$loadings$feature == name, , drop = FALSE]
+      b <- matrix(0, 1L, ncol(signal$scores), dimnames = list(NULL, colnames(signal$scores)))
+      b[1L, part$score] <- part$loading
+      mix <- .clinical_signal_mix(signal$scores[rows, , drop = FALSE], b)
+    }
     if (!is.null(baseline) && !is.null(rows) && name %in% names(baseline$rho) && name %in% colnames(baseline$u)) {
       u0 <- baseline$u[rows, name]
-      linked <- !is.na(u0)
       r <- 2 * sin(pi * baseline$rho[[name]] / 6)
+      if (!is.null(mix) && name %in% colnames(baseline$noise)) {
+        # both visits carry the same signal, so the follow-up value is linked
+        # to the baseline value's own part, at the correlation that keeps the
+        # visit correlation of the blended scores
+        u0 <- baseline$noise[rows, name]
+        r <- .clinical_signal_visit_r(r, mix$noise, mix$total)
+      }
+      linked <- !is.na(u0)
       z <- r * stats::qnorm(u0[linked]) + sqrt(1 - r^2) * stats::qnorm(u[linked])
       u[linked] <- stats::pnorm(z)
+    }
+    # a planted signal moves the column's normal score towards the person's
+    # scores, and the column's distribution stays as released. A numeric
+    # column is blended on the ranks of its values (in .clinical_draw_numeric());
+    # a coded column drawn from levels is blended here, before the anchors act.
+    from_levels <- column$role %in% c("categorical", "coded_numeric") && any(categorical_rows$column == name)
+    if (!is.null(mix) && from_levels) {
+      u <- stats::pnorm(.clinical_signal_blend(.clinical_signal_z(u), mix$g[, 1L], mix$noise, mix$total))
     }
     value <- NULL
     if (!is.null(rows) && .clinical_is_person_key(name)) {
@@ -307,7 +375,7 @@
       value <- .clinical_draw_levels(categorical_rows[categorical_rows$column == name, , drop = FALSE],
                                      strata, u)
     } else if (column$role %in% c("continuous", "coded_numeric")) {
-      value <- .clinical_draw_numeric(numeric_rows[numeric_rows$column == name, , drop = FALSE], strata, u)
+      value <- .clinical_draw_numeric(numeric_rows[numeric_rows$column == name, , drop = FALSE], strata, u, mix)
     } else if (column$role == "date") {
       value <- .clinical_draw_dates(month_rows[month_rows$column == name, , drop = FALSE],
                                     summary_rows[summary_rows$column == name, , drop = FALSE], n)
@@ -320,6 +388,7 @@
     } else if (column$role == "free_text") {
       value <- rep("Synthetic free text", n)
     }
+    if (!is.null(onset)) value <- .clinical_onset_values(onset, name, value, n)
     if (name %in% keep) {
       # a follow-up table links to the baseline value's rank, which carries the
       # anchors' effect as well as the column's own probability
@@ -327,6 +396,12 @@
       levels <- levels[order(categorical_rows$level_order[categorical_rows$column == name &
                                                             categorical_rows$stratum_var == "all"])]
       latent[, name] <- if (is.null(value)) u else .clinical_percentile(value, levels)
+      if (!is.null(mix)) {
+        # the value's rank with the signal taken out again, for a follow-up
+        # column that carries the same signal
+        latent_noise[[name]] <- stats::pnorm(.clinical_signal_unblend(.clinical_signal_z(latent[, name]),
+                                                                      mix$g[, 1L], mix$noise, mix$total))
+      }
     }
     if (is.null(value)) {
       out[[i]] <- .clinical_na(class, n)
@@ -337,9 +412,12 @@
       attr(value, "tzone") <- "UTC"
     }
     value <- .clinical_as_class(value, class)
+    complete <- value
     n_ok <- if (is.na(column$n_nonmissing)) 0 else column$n_nonmissing
     n_missing <- if (is.na(column$n_missing)) 0 else column$n_missing
     if (n_ok + n_missing > 0 && n_missing > 0) value[stats::runif(n) < n_missing / (n_ok + n_missing)] <- NA
+    # a supplied onset date, and the columns recorded with it, are never missing
+    if (!is.null(onset) && name %in% c(onset$root, onset$present)) value[onset$fixed] <- complete[onset$fixed]
     out[[i]] <- value
   }
   data <- as.data.frame(out, stringsAsFactors = FALSE, optional = TRUE)
@@ -348,7 +426,10 @@
   classes <- strsplit(if (is.na(table$class)) "data.frame" else table$class, "/", fixed = TRUE)[[1L]]
   if ("data.table" %in% classes) classes <- "data.frame"
   class(data) <- classes
-  if (length(keep) > 0L) attr(data, "latent") <- list(rows = rows, u = latent)
+  if (length(keep) > 0L) {
+    attr(data, "latent") <- list(rows = rows, u = latent,
+                                 noise = if (length(latent_noise) > 0L) do.call(cbind, latent_noise))
+  }
   data
 }
 

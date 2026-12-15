@@ -2,8 +2,11 @@
 
 # Appointments come in courses: a first attendance after a referral, then
 # follow-ups in the same specialty and provider. Follow-ups are on average 70
-# days apart (assumption).
-.hes_op <- function(people, frailty, profile, death_day) {
+# days apart (assumption). `plant` (appointments to write on a fixed day with a
+# fixed diagnosis) and `own` (the owned outcomes' codes and each person's
+# onsets) come from `.hes_outcome_chunk()`; both are NULL unless the caller
+# gave code lists.
+.hes_op <- function(people, frailty, profile, death_day, plant = NULL, own = NULL) {
   # courses also start in the year before coverage, so early follow-ups exist
   months <- c(seq(profile$months[1], by = "-1 month", length.out = 13)[13:2], profile$months)
   period <- c(rep(profile$rates$op$period[1], 12), profile$rates$op$period)
@@ -14,7 +17,10 @@
   rates <- .hes_base_rate(people, profile$rates$op$par, months)
   courses <- .hes_draw_events(rates$base * rep(period, each = nrow(people)) * frailty)
   n_c <- length(courses$person)
-  if (n_c == 0) return(NULL)
+  # planted appointments are written unless the person has died by then
+  if (!is.null(plant)) plant <- plant[plant$day <= death_day[plant$person], , drop = FALSE]
+  n_plant <- if (is.null(plant)) 0L else nrow(plant)
+  if (n_c + n_plant == 0) return(NULL)
   course_start <- pmax(.hes_day_in_month(months, courses$month), ceiling(people$birth[courses$person]))
   n_follow <- stats::rgeom(n_c, 1 / profile$appointments_per_course)
 
@@ -28,6 +34,15 @@
   order_in_course <- order_in_course[keep]
   appt <- appt[keep]
   person <- person[keep]
+  if (n_plant > 0) {
+    # each planted appointment is the first attendance of a course of its own
+    course_start <- c(course_start, plant$day)
+    course <- c(course, n_c + seq_len(n_plant))
+    order_in_course <- c(order_in_course, rep(1L, n_plant))
+    appt <- c(appt, plant$day)
+    person <- c(person, plant$person)
+    n_c <- n_c + n_plant
+  }
   n_a <- length(appt)
   if (n_a == 0) return(NULL)
   first <- order_in_course == 1L
@@ -46,6 +61,17 @@
                                     profile$diagnosis$codes, function(k) {
     .hes_diagnosis_prob(profile, k %/% 2L, k %% 2L == 1L)
   })
+  if (!is.null(own)) {
+    # a code of an owned outcome stays only from the person's onset
+    kept <- .hes_outcome_keep(own, person[diag_record], appt[diag_record], diag_code)
+    diag_record <- diag_record[kept]
+    diag_code <- diag_code[kept]
+  }
+  if (n_plant > 0) {
+    # the planted diagnosis comes first on its appointment
+    diag_record <- c(n_a - n_plant + seq_len(n_plant), diag_record)
+    diag_code <- c(plant$code, diag_code)
+  }
   diag <- .hes_codes_wide(diag_record, diag_code, n_a, 12L, "DIAG_4_")
   no_diag <- diag$count == 0
 

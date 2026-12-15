@@ -1,5 +1,25 @@
 # reactextract 0.7.0.9000
 
+## Synthetic REACT-1/2 data
+
+- Synthetic REACT-1 rounds 1 and 4 to 7 are no longer almost all female (99%
+  had code 2). Their approved gender marginals withhold "Male" by complementary
+  suppression, and the generator copied that marginal over the approved
+  outcome-by-gender table, which releases it. Rounds 2 and 3 are no longer 36%
+  missing and 72% male among the rest. These rounds publish no gender response
+  options, so male and female couldn't be drawn from the outcome-by-gender
+  table. All seven rounds now follow that table: 44% to 46% male.
+- When an outcome-conditional table hides a large predictor level, only the
+  people drawn into that level keep their marginal state; everyone else keeps
+  their conditional draw. Previously everyone with that outcome took the
+  marginal state, which also overrode the released levels. Released levels and
+  their missing shares now follow the approved tables more closely. For
+  example, missing COVID-19 history in round 1 is about 36% (approved 37%; was
+  17%), and missing economic activity in round 13 about 38% (approved 40%; was
+  25%). The retained hidden levels (such as IMD quintile 1 and North East) keep
+  their previous shares.
+- The same seed now gives different synthetic data from 0.7.0.
+
 ## Synthetic Clinical Study omics
 
 - `react_clinical_omics()` gains `progress` (on by default in interactive
@@ -34,6 +54,58 @@
   tables' column order isn't known. They give the time and memory a full run
   needs, how to reuse the synthetic people across calls, and what is still
   open.
+
+## Planting a known signal in synthetic data
+
+- New signal functions plant a relationship you choose, so an analysis can be
+  checked against a known answer. `react_signal_predictor()` sums the paths
+  into each node of a path table, `react_signal_latent()` gives standardised
+  latent scores with a chosen share of explained variance,
+  `react_signal_binary()` draws 0/1 variables at a chosen prevalence and
+  `react_signal_onsets()` draws outcome onset dates from a baseline rate and a
+  log hazard ratio before and after each person's change date. They are base
+  R and hold no numbers from REACT: you supply every rate and effect size.
+  See `inst/SIGNAL.md`.
+- New `react_signal_records()` writes synthetic GP records (`NHSE_GDPPR`) and
+  death registrations (`NHSE_CIVREG_MORT`) in the real column layouts for a
+  set of onsets, with background GP records that follow age and
+  `people$activity`. The background rates, codes and entry delays are
+  invented.
+- `react_hes()` gains `onsets` and `codes` for synthetic sources. ICD-10
+  codes of the outcomes you list are held back from a person's admissions and
+  appointments until their onset date, and an onset first recorded in
+  hospital is written as an admission or appointment on that date. With
+  `react_signal_records()` this makes a person's first record of an outcome,
+  in any source, fall on its onset date. Onsets that cannot be written come
+  back, with a reason, in the `"onsets_not_written"` attribute.
+- A `people` data frame given to `react_hes()` may carry `activity` (relative
+  rate of hospital contact) and `death_date` (no records after it).
+- `react_hes()` keeps only the requested `columns` of each chunk of people,
+  so a few columns of many people need far less memory.
+- `react_clinical()` and `react_clinical_omics()` accept a supplied cohort: a
+  `people` data frame may fix each person's long COVID group, registration
+  route, study and ethnic group (`lc_group`, `route`, `study`,
+  `ethnicity_group`) and their infection date (`onset_date`). Registration,
+  clinic and survey dates follow a supplied date.
+- Both gain `signal = list(scores, loadings)`, which makes chosen omics
+  features and numeric clinic columns follow person-level scores while each
+  keeps its released distribution. `react_clinical_signal_targets()` lists
+  what can be loaded, and `react_clinical_subject_id()` gives the Clinical
+  Study `subject_id` for a reactextract `SUBJECT_ID`.
+- Without the new arguments and columns, `react_hes()` and
+  `react_clinical_omics()` return exactly what they did before for the same
+  people and seed. `react_clinical()` does too, apart from the two changes
+  below.
+
+## Synthetic Clinical Study
+
+- A column that records an anchor now agrees with it: `gender` and
+  `gender_group` follow the person's sex and `lc_ever_categorical` follows
+  the long COVID group. For existing seeds these columns change in
+  `registration_data`, `survey_t0` and `nhs_record_age_gender_ethnicity`, and
+  in their `non_reacters` copies.
+- A follow-up table requested without its baseline table now has the same
+  values as when every table is requested.
 
 # reactextract 0.7.0
 

@@ -36,6 +36,17 @@
 #' no real-data path: in the secure environment, read the files themselves.
 #' **Synthetic data are for learning and writing code, not for findings.**
 #'
+#' A `signal` can be planted in the features of a measurement group whose
+#' samples belong to people; [react_clinical_signal_targets()] lists the
+#' groups (`table`) and their feature names. In `signal$loadings`, `table`
+#' is the omics source (`"metabolomics_rpos"`, `"lipids"`) or, where a source
+#' holds several platforms, `"<source>/<platform>"` (`"proteomics/LCMS"`,
+#' `"proteomics/Olink"`, `"proteomics/Alamar"`), and `feature` is the
+#' feature's name in any of the group's tables. Every table of the group
+#' (wide, long and stacked, raw and normalised values) then carries the same
+#' blended values, at both visits, with each feature's released distribution
+#' unchanged.
+#'
 #' @inheritParams react_clinical
 #' @param source A source from [react_synthetic()].
 #' @param sources `"all"`, or the inventory kit's source names (such as
@@ -46,7 +57,7 @@
 #' @return A named list by source.
 #' @export
 react_clinical_omics <- function(source, sources = "all", profile = NULL, n = NULL, people = NULL,
-                                 seed = NULL, progress = interactive()) {
+                                 seed = NULL, progress = interactive(), signal = NULL) {
   if (!inherits(source, "react_synthetic_source")) {
     stop("Synthetic omics files come from a `react_synthetic()` source.", call. = FALSE)
   }
@@ -67,12 +78,21 @@ react_clinical_omics <- function(source, sources = "all", profile = NULL, n = NU
   sources <- unique(sources)
   schema <- .clinical_tables(profile)
   if (is.null(seed)) seed <- source$seed
+  signal <- .clinical_signal_check(signal)
+  loadings <- NULL
+  if (!is.null(signal)) {
+    loadings <- .clinical_signal_resolve(signal, profile)
+    loadings <- loadings[loadings$kind == "omics", , drop = FALSE]
+  }
   total_started <- .extract_clock()
 
   .hes_with_seed(seed, {
     stage_started <- .extract_clock()
     .progress_stage_start(progress, "drawing the Clinical Study cohort")
     people <- .clinical_cohort(source, people, profile, schema, n)$people
+    planted <- if (NROW(loadings) > 0L) {
+      .clinical_signal_omics(loadings, .clinical_signal_scores(signal, people, unique(loadings$score)))
+    }
     # identifiers shared with the wrangled list (such as a barcode) take the
     # person's value from there, so the files link; each column has its own
     # random stream, so these are made once for every source
@@ -86,7 +106,7 @@ react_clinical_omics <- function(source, sources = "all", profile = NULL, n = NU
       stage_started <- .extract_clock()
       .progress_message(progress, "Omics source ", i, "/", length(sources), ": ", name)
       out[name] <- list(.with_stream_seed(seed, "clinical-omics", name,
-                                          .clinical_omics_source(profile, name, people, ids, progress)))
+                                          .clinical_omics_source(profile, name, people, ids, progress, planted)))
       .progress_message(progress, "Omics source complete: ", name, " | ", .clinical_omics_size(out[[name]]),
                         " | source ", .format_seconds(.elapsed_seconds(stage_started)),
                         " | elapsed ", .format_seconds(.elapsed_seconds(total_started)))
@@ -115,7 +135,9 @@ react_clinical_omics <- function(source, sources = "all", profile = NULL, n = NU
 
 # The objects of one source, named by their paths in the file. `ids` holds
 # the people's identifiers shared with the wrangled list, named in lower case.
-.clinical_omics_source <- function(profile, source, people, ids, progress = FALSE) {
+# `signal` holds the planted signal of each measurement group, keyed
+# "<source>\r<group>" (see .clinical_signal_omics()).
+.clinical_omics_source <- function(profile, source, people, ids, progress = FALSE, signal = NULL) {
   structure <- profile$structure[profile$structure$source == source, , drop = FALSE]
   platforms <- profile$omics_platform[profile$omics_platform$source == source, , drop = FALSE]
   tables <- profile$tables[profile$tables$source == source, , drop = FALSE]
@@ -126,7 +148,7 @@ react_clinical_omics <- function(source, sources = "all", profile = NULL, n = NU
     key <- as.character(group)
     if (is.null(generated[[key]])) {
       generated[[key]] <<- .clinical_omics_measure(profile, platforms[groups == group, , drop = FALSE],
-                                                   people, scale)
+                                                   people, scale, signal[[paste(source, group, sep = "\r")]])
     }
     generated[[key]]
   }
@@ -175,8 +197,8 @@ react_clinical_omics <- function(source, sources = "all", profile = NULL, n = NU
 # the group's first platform. Follow-up samples are drawn first; the profile's
 # number of people with samples at both visits then take their baseline
 # samples from among them, and the other baseline samples go to people
-# without a follow-up sample.
-.clinical_omics_measure <- function(profile, platforms, people, scale) {
+# without a follow-up sample. `signal` is the group's planted signal, if any.
+.clinical_omics_measure <- function(profile, platforms, people, scale, signal = NULL) {
   lead <- platforms[1L, , drop = FALSE]
   flags <- attr(people, "flags")
   wanted <- c(t0 = lead$n_samples_t0, t1 = lead$n_samples_t1)
@@ -208,7 +230,7 @@ react_clinical_omics <- function(source, sources = "all", profile = NULL, n = NU
   visit <- rep(c("t0", "t1"), c(length(t0), length(t1)))
   unlinked <- length(sample_rows) == 0L
   n <- if (unlinked) round(lead$n_samples_profiled * scale) else length(sample_rows)
-  u <- .clinical_omics_scores(profile, lead, n, if (unlinked) NULL else sample_rows, visit)
+  u <- .clinical_omics_scores(profile, lead, n, if (unlinked) NULL else sample_rows, visit, signal)
   features <- .clinical_omics_features(profile, lead)$feature
   list(rows = if (unlinked) NULL else sample_rows, visit = visit, u = u, lead = lead, platforms = platforms,
        features = features, maps = .clinical_omics_maps(profile, platforms, features),
@@ -327,8 +349,11 @@ react_clinical_omics <- function(source, sources = "all", profile = NULL, n = NU
 # Probabilities for each sample and feature: normal scores from the
 # platform's components (33_omics_eigen.csv, 34_omics_loadings.csv), with a
 # follow-up sample correlated feature by feature with the same person's
-# baseline sample (36_omics_visit.csv)
-.clinical_omics_scores <- function(profile, platform, n, rows = NULL, visit = character()) {
+# baseline sample (36_omics_visit.csv). A planted `signal` (the people's
+# scores, the loaded features `at` and their loadings `b`) then moves the
+# loaded features' normal scores towards the scores of each sample's person,
+# at both visits, keeping variance one and the visit correlation.
+.clinical_omics_scores <- function(profile, platform, n, rows = NULL, visit = character(), signal = NULL) {
   features <- .clinical_omics_features(profile, platform)
   if (nrow(features) == 0L) {
     stop("The clinical profile has no features for platform ", platform$platform, ".", call. = FALSE)
@@ -360,17 +385,30 @@ react_clinical_omics <- function(source, sources = "all", profile = NULL, n = NU
         rep(total_sd[block], each = n)
     }
   }
+  mix <- NULL
+  if (!is.null(signal) && !is.null(rows) && length(signal$at) > 0L) {
+    mix <- .clinical_signal_mix(signal$scores[rows, , drop = FALSE], signal$b)
+  }
   stability <- pick(profile$omics_visit)
   if (!is.null(rows) && nrow(stability) > 0L && any(visit == "t1")) {
     rho <- stability$rho[match(features$feature, stability$feature)]
     r <- 2 * sin(pi * rho / 6)
     r[is.na(r)] <- 0
+    # both visits carry the same signal, which alone would raise the visit
+    # correlation of a loaded feature
+    if (!is.null(mix)) r[signal$at] <- .clinical_signal_visit_r(r[signal$at], mix$noise, mix$total)
     later <- which(visit == "t1")
     earlier <- match(rows[later], rows[visit == "t0"])
     has <- !is.na(earlier)
     base <- which(visit == "t0")[earlier[has]]
     z[later[has], ] <- z[base, , drop = FALSE] * rep(r, each = sum(has)) +
       z[later[has], , drop = FALSE] * rep(sqrt(1 - r^2), each = sum(has))
+  }
+  if (!is.null(mix)) {
+    for (k in seq_along(signal$at)) {
+      j <- signal$at[[k]]
+      z[, j] <- .clinical_signal_blend(z[, j], mix$g[, k], mix$noise[[k]], mix$total[[k]])
+    }
   }
   stats::pnorm(z)
 }

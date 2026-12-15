@@ -25,3 +25,7 @@ CLAUDE.local.md
 
 # HES profile build: public downloads (fetch with scripts/hes/00_download_sources.sh)
 scripts/hes/sources/
+
+# Synthetic linked cohort project: its specification files hold values
+# rounded from unpublished, provisional outcome-screen results
+projects/synthetic_linked_cohort/

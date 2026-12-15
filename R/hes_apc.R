@@ -34,11 +34,21 @@
   findInterval(age, profile$age_bands) * 2L + as.integer(female)
 }
 
-.hes_apc <- function(people, frailty, profile) {
+# `plant` (admissions to write on a fixed day with a fixed primary diagnosis)
+# and `own` (the owned outcomes' codes and each person's onsets) come from
+# `.hes_outcome_chunk()`; both are NULL unless the caller gave code lists.
+# `people$death_day`, present only when death dates were supplied, is the day a
+# person dies (NA = not given).
+.hes_apc <- function(people, frailty, profile, plant = NULL, own = NULL) {
   months <- profile$months
   window_end <- as.numeric(profile$window[["end"]])
   rules <- profile$fill_rules$apc
   dx <- profile$diagnosis
+  n_plant <- if (is.null(plant)) 0L else nrow(plant)
+  known_death <- people$death_day
+  # with no spell at all, the only deaths are the supplied ones
+  no_spell_death <- rep(Inf, nrow(people))
+  if (!is.null(known_death)) no_spell_death[!is.na(known_death)] <- known_death[!is.na(known_death)]
 
   # 1. spells: general admissions, plus COVID-19 admissions from REACT's monthly counts
   rates <- .hes_base_rate(people, profile$rates$apc$par, months)
@@ -51,7 +61,7 @@
     month = c(general$month, covid$month),
     covid = rep(c(FALSE, TRUE), c(length(general$person), length(covid$person)))
   )
-  if (nrow(sp) == 0) return(list(data = NULL, death_day = rep(Inf, nrow(people))))
+  if (nrow(sp) + n_plant == 0) return(list(data = NULL, death_day = no_spell_death, planted = integer()))
   sp$admit <- pmax(.hes_day_in_month(months, sp$month), ceiling(people$birth[sp$person]))
   n_sp <- nrow(sp)
   female <- people$female[sp$person]
@@ -66,9 +76,31 @@
   covid_codes <- list(values = names(profile$covid$code_share), prob = unname(profile$covid$code_share))
   sp$primary[covid_primary] <- .hes_sample(covid_codes, sum(covid_primary))
   sp$covid_secondary <- sp$covid & !covid_primary
+  # planted admissions join here with their day and primary diagnosis fixed;
+  # `dx_code` is the profile code whose admission pattern a spell follows
+  sp$planted <- rep(FALSE, n_sp)
+  sp$plant_id <- rep(NA_integer_, n_sp)
+  sp$extra <- rep(0L, n_sp)
+  sp$dx_code <- sp$primary
+  if (n_plant > 0) {
+    # one person's planted admissions on one day make one spell: the first
+    # gives its primary diagnosis, each other one the primary diagnosis of a
+    # further episode starting that day
+    plant <- plant[order(plant$person, plant$day, plant$id), , drop = FALSE]
+    head <- !duplicated(data.frame(plant$person, plant$day))
+    plant$head_id <- plant$id[head][cumsum(head)]
+    plant$episode <- sequence(tabulate(cumsum(head)))
+    sp <- rbind(sp, data.frame(
+      person = plant$person[head], month = NA_integer_, covid = FALSE, admit = plant$day[head],
+      primary = plant$code[head], covid_secondary = FALSE, planted = TRUE, plant_id = plant$id[head],
+      extra = tabulate(cumsum(head)) - 1L, dx_code = dx$codes[plant$proxy[head]],
+      stringsAsFactors = FALSE
+    ))
+    n_sp <- nrow(sp)
+  }
 
   # 3. admission type follows the diagnosis; day cases are elective admissions
-  code_i <- match(sp$primary, dx$codes)
+  code_i <- match(sp$dx_code, dx$codes)
   share <- dx$admission_share[code_i, , drop = FALSE]
   u <- stats::runif(n_sp)
   c1 <- share[, 1]
@@ -85,16 +117,23 @@
   odds <- p_day / (1 - p_day) * profile$day_case_multiplier
   p_day <- ifelse(is.finite(odds), odds / (1 + odds), 1)
   sp$day_case <- elective & stats::runif(n_sp) < p_day
+  if (n_plant > 0) sp$day_case[sp$extra > 0L] <- FALSE  # a day case has one episode
   mean_days <- pmax(dx$spell_days_mean[code_i], 0.5)
   sp$duration <- ifelse(sp$day_case, 0, stats::rnbinom(n_sp, size = 0.7, mu = mean_days))
 
   # 4. one spell at a time per person, then in-hospital deaths end later activity
-  sp <- sp[order(sp$person, sp$admit), ]
-  for (pass in 1:20) {
-    prev_end <- c(-Inf, (sp$admit + sp$duration)[-n_sp])
-    clash <- c(FALSE, sp$person[-1] == sp$person[-n_sp]) & sp$admit <= prev_end
-    if (!any(clash)) break
-    sp$admit[clash] <- prev_end[clash] + 1 + stats::rgeom(sum(clash), 0.1)
+  if (n_plant > 0) {
+    # a planted admission stays on its day and inside the coverage window
+    sp$duration[sp$planted] <- pmin(sp$duration[sp$planted], window_end - sp$admit[sp$planted])
+    sp <- .hes_place_planted(sp)
+  } else {
+    sp <- sp[order(sp$person, sp$admit), ]
+    for (pass in 1:20) {
+      prev_end <- c(-Inf, (sp$admit + sp$duration)[-n_sp])
+      clash <- c(FALSE, sp$person[-1] == sp$person[-n_sp]) & sp$admit <= prev_end
+      if (!any(clash)) break
+      sp$admit[clash] <- prev_end[clash] + 1 + stats::rgeom(sum(clash), 0.1)
+    }
   }
   age_admit <- (sp$admit - people$birth[sp$person]) / 365.25
   # the death risk is calibrated over all spells; nobody dies in a day case, so
@@ -102,15 +141,26 @@
   p_death <- profile$death$base * exp(profile$death$slope * (pmin(age_admit, 95) - 75))
   p_death <- pmin(0.5, p_death * sum(p_death) / max(sum(p_death[!sp$day_case]), 1e-12))
   died <- !sp$day_case & stats::runif(n_sp) < p_death
+  if (!is.null(known_death)) {
+    # a supplied death date replaces the drawn death: a stay in progress on
+    # that day ends on it as an in-hospital death
+    known <- known_death[sp$person]
+    died[!is.na(known)] <- FALSE
+    in_progress <- !is.na(known) & sp$admit <= known & sp$admit + sp$duration > known
+    sp$duration[in_progress] <- known[in_progress] - sp$admit[in_progress]
+    died[in_progress] <- TRUE
+  }
   discharge <- sp$admit + sp$duration
   death_day <- rep(Inf, nrow(people))
   first_death <- tapply(discharge[died], sp$person[died], min)
   death_day[as.integer(names(first_death))] <- first_death
+  if (!is.null(known_death)) death_day[!is.na(known_death)] <- known_death[!is.na(known_death)]
   sp$died <- died & discharge == death_day[sp$person]
   keep <- sp$admit <= death_day[sp$person] & discharge <= window_end
+  planted <- if (n_plant > 0) plant$id[plant$head_id %in% sp$plant_id[keep & sp$planted]] else integer()
   sp <- sp[keep, ]
   n_sp <- nrow(sp)
-  if (n_sp == 0) return(list(data = NULL, death_day = death_day))
+  if (n_sp == 0) return(list(data = NULL, death_day = death_day, planted = planted))
   sp$spell <- seq_len(n_sp)
 
   # 5. episodes within spells: day cases have one, so ordinary admissions carry
@@ -121,6 +171,7 @@
   n_ep <- rep(1L, n_sp)
   n_ep[!sp$day_case] <- .hes_sample(list(values = eps$n, prob = ordinary_prob / sum(ordinary_prob)),
                                     sum(!sp$day_case))
+  if (n_plant > 0) n_ep <- pmax(n_ep, sp$extra + 1L)
   s <- rep(seq_len(n_sp), n_ep)
   order_in_spell <- sequence(n_ep)
   first <- order_in_spell == 1L
@@ -128,6 +179,8 @@
   boundary_spell <- rep(seq_len(n_sp), n_ep - 1L)
   boundary <- floor(stats::runif(length(boundary_spell)) * (sp$duration[boundary_spell] + 1))
   boundary <- boundary[order(boundary_spell, boundary)]
+  # episodes that carry a further planted diagnosis start on the admission day
+  if (n_plant > 0) boundary[sequence(n_ep - 1L) <= sp$extra[boundary_spell]] <- 0
   start_offset <- numeric(length(s))
   start_offset[!first] <- boundary
   end_offset <- c(start_offset[-1], 0)
@@ -144,6 +197,12 @@
   ep_primary <- sp$primary[s]
   redraw <- !first & !(sp$covid[s] & sp$primary[s] %in% names(profile$covid$code_share)) &
     stats::runif(n_e) > 0.6
+  if (n_plant > 0) {
+    further <- plant[plant$episode > 1L & plant$id %in% planted, , drop = FALSE]
+    at <- cumsum(c(1L, n_ep))[match(further$head_id, sp$plant_id)] + further$episode - 1L
+    ep_primary[at] <- further$code
+    redraw[at] <- FALSE
+  }
   ep_primary[redraw] <- .hes_sample_by_group(ep_key[redraw], dx$codes, function(k) {
     .hes_diagnosis_prob(profile, k %/% 2L, k %% 2L == 1L)
   })
@@ -159,8 +218,18 @@
   record <- c(seq_len(n_e), sec_record, covid_record)
   position <- c(rep(1, n_e), sequence(diag_count - 1L) + 1, covid_position - 0.5)
   code <- c(ep_primary, sec_code, .hes_sample(covid_codes, length(covid_record)))
+  if (!is.null(own)) {
+    # a code of an owned outcome stays only from the person's onset; the next
+    # code moves up, and an episode left with none gets the "no diagnosis" code
+    kept <- .hes_outcome_keep(own, person[record], sp$admit[s][record], code)
+    empty <- setdiff(seq_len(n_e), record[kept])
+    record <- c(record[kept], empty)
+    position <- c(position[kept], rep(1, length(empty)))
+    code <- c(code[kept], rep(.hes_no_diagnosis, length(empty)))
+  }
   o <- order(record, position)
   diag <- .hes_codes_wide(record[o], code[o], n_e, 12L, "DIAG_4_")
+  if (!is.null(own)) ep_primary <- diag$columns[, 1]
 
   # 7. procedures by age, sex and admission type
   admission_i <- match(sp$admission[s], c("emergency", "waitlist", "planned", "other"))
@@ -253,7 +322,13 @@
   types <- stats::setNames(profile$schema$apc$type, profile$schema$apc$column)
   out <- .hes_fill_remaining(out, rules, types, n_e, person, s, episode_start,
                              maternity = out$EPITYPE %in% c("2", "3"))
-  list(data = out, death_day = death_day)
+  if (!is.null(own)) {
+    # the external cause fields hold ICD-10 codes too, filled independently
+    for (column in intersect(c("CAUSE", "CAUSE_3", "CAUSE_4"), names(out))) {
+      out[[column]] <- .hes_outcome_blank(own, person, sp$admit[s], out[[column]])
+    }
+  }
+  list(data = out, death_day = death_day, planted = planted)
 }
 
 # HES ethnicity per record: the person's code, with REACT's share of records

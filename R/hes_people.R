@@ -6,6 +6,13 @@
 # ("Male"/"Female", "M"/"F" or "1"/"2"), age and optionally age_date and
 # ethnicity (reactextract labels or ETHNOS codes). REACT fieldwork ran from
 # May 2020 to March 2022, so ages default to 1 April 2021.
+#
+# A data frame may also carry two columns that change a person's records, and
+# they are passed through only when present:
+# - activity: relative rate of hospital contact (1 = as for their age and sex;
+#   NA is read as 1), returned as `activity`;
+# - death_date: the date the person dies, returned as `death_day` (days since
+#   1970-01-01; NA = no date given).
 .hes_people <- function(x, age_date = as.Date("2021-04-01")) {
   if (inherits(x, "react_extract_result")) {
     d <- x$data
@@ -47,7 +54,7 @@
   dates <- if ("age_date" %in% names(x)) as.Date(x$age_date) else rep(as.Date(age_date), nrow(x))
   dates[is.na(dates)] <- as.Date(age_date)
 
-  data.frame(
+  out <- data.frame(
     SUBJECT_ID = x$SUBJECT_ID,
     sex = sex_code,
     age = as.numeric(x$age),
@@ -55,4 +62,17 @@
     ethnicity = unname(hes_code),
     stringsAsFactors = FALSE
   )
+  if ("activity" %in% names(x)) {
+    activity <- suppressWarnings(as.numeric(x$activity))
+    activity[is.na(x$activity)] <- 1
+    if (anyNA(activity) || any(!is.finite(activity) | activity < 0)) {
+      stop("`activity` must hold non-negative numbers (1 = the usual rate for the person's age and sex).",
+           call. = FALSE)
+    }
+    out$activity <- activity
+  }
+  if ("death_date" %in% names(x)) {
+    out$death_day <- as.numeric(as.Date(x$death_date))
+  }
+  out
 }

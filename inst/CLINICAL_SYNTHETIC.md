@@ -131,9 +131,11 @@ cohort's registrants are drawn from its adults with a recorded sex, weighted
 so that age group and sex follow the anchors' counts. Each clinical
 `subject_id` is a whole number made from the person's reactextract
 `SUBJECT_ID`: `100000000 + 1000000 × round index + person number`, which has
-the real key's type (double, nine digits) and can be reversed. `people` can be
-supplied instead as a data frame (`SUBJECT_ID`, `sex`, `age`) or an extraction
-result.
+the real key's type (double, nine digits) and can be reversed.
+`react_clinical_subject_id()` gives the `subject_id` of each `SUBJECT_ID`.
+`people` can be supplied instead as a data frame (`SUBJECT_ID`, `sex`, `age`)
+or an extraction result. When it holds exactly `n` adults with a recorded
+sex, all of them are registrants (see Supplying the cohort).
 
 **Anchors.** The kit profiles by seven anchors (sex, age group, long COVID
 group, registration route, study, ethnicity, main-cohort membership), named in
@@ -157,6 +159,159 @@ flags (baseline, follow-up, linkage, later studies), in proportion to its
 count, with follow-up patterns only for the follow-up group. Suppressed
 patterns count as zero. The flags decide who has omics samples (below).
 
+## Supplying the cohort
+
+A `people` data frame can fix what the generator would otherwise draw for a
+person, so that the Clinical Study cohort agrees with data made elsewhere for
+the same people (their survey answers, or linked records). Every column is
+optional, and a missing value leaves that person's draw as it is.
+
+| Column | Fixes | Values (bundled profile) |
+|---|---|---|
+| `lc_group` | long COVID group anchor | `"Asymptomatic"`, `"Long COVID"`, `"Non-persistent symptoms"` |
+| `route` | registration route anchor | `"GE"`, `"LC"` |
+| `study` | study anchor | `"REACT-1"`, `"REACT-2"` |
+| `ethnicity_group` | ethnicity anchor | `"asian"`, `"black"`, `"mixed"`, `"other"`, `"white"` |
+| `onset_date` (a `Date`) | symptom-onset or infection date | any date |
+
+The ethnicity anchor has its own column because `ethnicity` already holds the
+reactextract label or HES code that `react_hes()` reads; `ethnicity` isn't
+used here. A value that isn't a level of the profile's anchor is an error that
+lists the levels. Sex and age group always come from the person's `sex` and
+`age`.
+
+**Who registers.** To make a given set of people the cohort, pass exactly
+those people and `n = nrow(people)`: with exactly `n` adults who have a sex
+and an age, everyone is drawn. `n` counts registrants; the main cohort and
+the follow-up group are the profile's shares of them (10,760 and 2,070 of
+13,415 in `clinical-profile-v1`), so 10,000 main-cohort members need
+`n = 12467`. With a larger pool, registrants are drawn by the age-and-sex
+weights, which in `clinical-profile-v1` leave out men under 65 and women aged
+65 and over when the pool is large enough (their counts are hidden by
+complementary suppression).
+
+**Anchors.** A supplied anchor replaces the person's drawn one. The draw is
+still made, so other people's anchors don't depend on who has a supplied
+value. The anchor then acts as a drawn one does: anchor columns hold it
+(`lc_categorical` and `registered_under` in `registration_data`,
+`ethnic_new` in `original_react_data`, `lc_categorical` in the stacked
+proteomics table), other columns follow it through their anchored
+distributions, and the follow-up group is weighted by long COVID group. The
+study anchor has no column of its own in the generated tables, so it acts
+only through other columns' distributions.
+
+**Onset date.** A supplied `onset_date` is the person's onset date wherever
+the release records it:
+
+- the date that starts the timing intervals (`onset_date_harmonised`, in
+  `registration_data` and `infection_dates`) is the supplied date and is never
+  missing for that person, and the columns exactly as complete as it (its
+  source, `onset_date_source`) keep a value;
+- other date columns of those tables named after onset or the infection date
+  (`symptom_onset`, `onset_date_combined`, `onset_date_combined_clean`,
+  `onset_date_harmonised_raw`, `react_infection_date`,
+  `react_infection_date_raw`) hold the supplied date where they have a value;
+  their missing values stay missing;
+- `days_since_symptom_onset` is the registration date less the supplied date;
+- in the population table (`infection_dates`) it applies to everyone in
+  `people`, registrants or not.
+
+Later dates follow it. Each timing interval that ends in a date (onset to
+registration, registration to baseline clinic, onset to baseline blood,
+baseline to follow-up) is read, for that person, from the part of the
+interval's released distribution that puts the end date inside the months
+the end date was released for. A person whose onset was early gets a long
+interval and one whose onset was late a short one, so registration stays in
+the registration period wherever an interval allows it. Where none does (an
+onset after the registration period, say), the nearest 1% of intervals is
+used, so the end date falls outside its released months rather than before
+its start: registration is never before onset. In `clinical-profile-v1`
+registration was released for January to September 2021, so an onset from
+about September 2021 on gives a registration three to five weeks later, a
+baseline visit the next day and a follow-up visit about three months after
+that, later than the real visits. Intervals that start from the
+onset date share one probability, so they keep their order (registration
+before the baseline blood sample, for example). Then, for these people only:
+
+- a visit's date is never before its floor: the registration date for the
+  baseline visit, the baseline visit's date for the follow-up visit;
+- any other date in a table of that visit (the survey date, screening and
+  consent times, the sample date) that would fall before the floor becomes
+  the visit's date;
+- interval dates are never placeholders.
+
+People without a supplied onset date keep exactly the dates they had: every
+random draw is still made for everyone, from the dates as they would be
+without supplied ones. Dates that no interval reaches and that aren't in a
+visit's table (vaccination dates, `when_positive`, the REACT-1/2 component
+dates such as `react_covidb_date`, Pillar 2 test dates) are still drawn from
+their own months and don't follow the supplied date.
+
+## Planted signal
+
+`react_clinical()` and `react_clinical_omics()` take
+`signal = list(scores, loadings)`, which makes chosen features follow latent
+scores of the people. It is for building data with a known answer; with
+`signal = NULL` nothing changes.
+
+- `scores`: a data frame with `SUBJECT_ID` (the reactextract ID, or the
+  clinical `subject_id` as a whole number) and one numeric column per score,
+  about standardised. People without a row, and missing scores, count as 0.
+- `loadings`: a data frame with `table`, `feature`, `score` and `loading`.
+  Each function uses the rows for its own tables and ignores the others, so
+  one `signal` serves both.
+
+`react_clinical_signal_targets()` lists every `table` and `feature` that can
+be named:
+
+| `table` | What it names | `feature` |
+|---|---|---|
+| `"proteomics/LCMS"`, `"proteomics/Olink"`, `"proteomics/Alamar"` | a measurement group of an omics source that holds several: the samples and values shared by its wide, long and stacked tables | the protein's name as any of those tables gives it (`crp`; for Olink also the `olink_id`, such as `OID20419`) |
+| `"metabolomics_rpos"`, `"metabolomics_rneg"`, `"lipids"` | an omics source with one measurement group | the feature's column name (`"5"`, `BSL_11_HETE`) |
+| a wrangled table's path, such as `"clinic_data/assay/assay_t0"` | that table | a numeric column drawn from a released distribution (`hba1c`) |
+
+Omics sources whose samples belong to no one (the untargeted XCMS table and
+the RNA-seq matrices) and person tables that aren't measurements (APOE4,
+autoantibodies, genomics lookups) can't be loaded. Unknown tables, features
+and scores are errors that list what is available.
+
+**What a loading does.** A loaded feature's normal score `z` becomes
+
+`z' = (sqrt(1 - sum(b^2)) * z + sum(b * s)) / sd`
+
+where `b` are the feature's loadings, `s` the person's scores centred among
+the table's rows (the group's samples, for omics), and `sd` the standard
+deviation of the numerator given the covariance of those scores:
+`sqrt(1 - sum(b^2) + b' Cov(s) b)`. `z'` has variance one, so the value read
+from the feature's distribution has the released distribution. With one score
+of variance one, the correlation of the feature's normal score with the score
+is `b` (Spearman's rho is slightly smaller: `6 / pi * asin(b / 2)`); with
+correlated or non-standard scores it is `Cov(s, b's) / (sd(s) * sd)`. The
+squared loadings of a feature must sum to less than 1.
+
+- **Omics.** The blend is applied to the group's normal scores, after the
+  visit link and before they become probabilities, so every table of the
+  group (wide, long and stacked; raw and normalised values) carries the same
+  values. The same scores apply at both visits; the visit link is made at the
+  correlation that leaves the feature's visit correlation as released. A
+  loaded feature keeps its distribution and its missing values; its
+  correlations with unloaded features shrink by `sqrt(1 - sum(b^2)) / sd`.
+  Features that aren't loaded are identical to a run without the signal.
+- **Wrangled tables.** A numeric column is blended on the ranks of its values
+  (so after the anchors have acted), and mapped back to the column's overall
+  quantiles by rank; a coded column drawn from levels (a 0/1 column, say) is
+  blended on its probability before the anchors act, so its levels keep their
+  shares. A person's value moves; missing values, missing codes and every
+  other column stay as they were. To plant the same signal at both visits,
+  give a row for each visit's table (`.../assay_t0` and `.../assay_t1`) with
+  the same loading: the follow-up value is then linked to the part of the
+  baseline value that isn't signal, at the correlation that keeps the
+  released visit correlation. With only the baseline table loaded, the
+  follow-up column carries the signal weakened by the visit correlation.
+
+Signal is planted only in the main cohort's tables, not in the branches of
+invented people.
+
 ## Dependencies
 
 Fidelity goes on what analyses rely on (synthetic data plan, principle 4).
@@ -168,7 +323,8 @@ one anchor at a time:
 - categorical columns: a person's level probabilities multiply the overall
   probabilities by each anchor's within-level ratio (a log-linear model with
   no interactions). Within an anchor level, a blank cell keeps the level's
-  overall share and the released cells share the rest (see Suppressed cells);
+  overall share and the released cells share the rest, except in a column
+  that records the anchor itself (see Suppressed cells);
 - numeric columns: each anchor's shift from the overall quantile function at
   the person's probability (the kit gives anchored quantiles from p10 to p90;
   the shift is held flat beyond) is added, and the values are then mapped back
@@ -202,7 +358,10 @@ its start date plus an interval drawn from the interval's quantiles. A start
 or end in `combined_data_set.rds`, which isn't generated, is taken from the
 first wrangled table holding the same column (for example the onset date in
 the population table of infection dates). A date that is a placeholder doesn't
-start an interval: another person's real date stands in for it.
+start an interval: another person's real date stands in for it. A person's
+supplied onset date replaces the drawn start date, and that person's
+intervals are read so that their end dates stay in the released months (see
+Supplying the cohort).
 
 **Placeholder dates.** Some date columns hold placeholders for unknown dates:
 dates up to 1900-01-01 or in 9999 (the kit's cut-off from v1.2, and react-hub
@@ -352,6 +511,16 @@ and shows labels only when 10 people share them. The generator:
   a common level within an anchor level, so a blank there isn't evidence of a
   rare level; this uses no count that wasn't released. A whole anchor level
   that is blank falls back to the overall distribution;
+- makes one exception, for a column that records an anchor itself: where,
+  within every level of an anchor that has a released cell, the only released
+  cell is the level with that anchor level's own label (`gender` within sex:
+  "Female" within Female, "Male" within Male), the blank cells for the other
+  anchor levels' labels are zeros. Nobody then has another level's label, so
+  `gender` and `gender_group` agree with the person's sex and
+  `lc_ever_categorical` with the long COVID group. Levels that are no anchor
+  label (such as "Other") keep their overall share. Up to 0.7.0 these blanks
+  got the overall share too, which made such columns nearly independent of
+  the anchor;
 - treats a blank `n_missing` in `04_columns.csv` as no missing values.
 
 ## Still open
@@ -382,10 +551,32 @@ and shows labels only when 10 people share them. The generator:
   tables, its missing values are drawn separately for each. Only the lipids
   table has missing values in `clinical-profile-v1`, so this doesn't arise
   yet.
-- **Cohort selection.** Registrants are drawn from all synthetic adults, not
-  only people with a positive test, and the population table's dates for
-  people outside the cohort are drawn without regard to their synthetic test
-  results.
+- **Cohort selection.** By default registrants are drawn from all synthetic
+  adults, not only people with a positive test, and the population table's
+  dates for people outside the cohort are drawn without regard to their
+  synthetic test results. A caller can now choose the registrants and supply
+  their anchors and onset dates (see Supplying the cohort), but the generator
+  doesn't derive them from the survey answers itself. With a pool larger than
+  `n`, the age-and-sex weights still leave out the age-by-sex cells that
+  complementary suppression hides.
+- **Registration answers beyond the anchors.** A supplied long COVID group
+  sets `lc_categorical` (and `lc_ever_categorical`), but the registration
+  columns whose cells within the long COVID group are all suppressed are
+  still drawn from their overall distributions, whatever the person's group:
+  `lc_binary`, `lc_ever_binary`, `symptomatic_anysymp`, and the symptom
+  columns (`symptoms_present_*`, `symptoms_duration_*`, `sympcount_*`). A
+  person in the "Long COVID" group can have `lc_binary` 0. There is no way
+  yet to supply a person's symptoms.
+- **Dates beside the onset date.** A supplied onset date doesn't reach
+  `when_positive`, the REACT-1/2 component dates (`react_covidb_date`,
+  `react_agprev5_new_date`, `react_abprev5_date`), vaccination dates or
+  Pillar 2 test dates, which can fall on either side of it.
+- **Signal.** A planted signal can't be loaded on the XCMS table or the
+  RNA-seq matrices (their samples belong to no one), nor on a categorical
+  column held as text. The same measurement in two tables (weight in the
+  clinical tests and in the assay table) is still two columns, each loaded
+  separately. Sample tables' own copies of person attributes (such as `BMI`)
+  don't follow the scores.
 - **REACT-1/2 records.** The cohort's REACT-1/2 survey records are generated
   from their profile, not from `react_extract()` for the same people.
 - **Validation.** `scripts/clinical/VALIDATION.md` compares synthetic output
