@@ -373,8 +373,10 @@ op  <- hes$NHSE_HES_OUTPATIENTS
 
 Synthetic records follow REACT's linked HES for admissions per person, ages,
 calendar trends and COVID-19 admissions. Diagnoses and procedures depend on age
-and sex. A person's records depend only on their age and sex: their synthetic
-test results, symptoms and reported conditions have no effect. See
+and sex. By default a person's records depend only on their age and sex: their
+synthetic test results, symptoms and reported conditions have no effect. To
+make chosen diagnoses start on dates you simulate, see
+[Planting a known signal](#planting-a-known-signal). See
 [`inst/HES_SYNTHETIC.md`](inst/HES_SYNTHETIC.md) for what is and is not
 captured.
 
@@ -384,10 +386,46 @@ captured.
 list saved as `ge_lc_wrangled.rds`: synthetic tables from `react_synthetic()`
 and the real list from `react_wrangled()`, with the same table paths, columns
 and types. `react_clinical_omics()` returns synthetic omics files for the same
-people. Both run on the bundled profile `clinical-profile-v1`, formally
-approved for release on 5 November 2026. See
-[`inst/CLINICAL_SYNTHETIC.md`](inst/CLINICAL_SYNTHETIC.md) for the design and
-what is not generated yet.
+people, each shaped like the object read from the real file. Both run on the
+bundled profile `clinical-profile-v1`, formally approved for release on 5
+November 2026:
+
+```r
+source <- react_synthetic(seed = 1L)
+gelc   <- react_clinical(source)
+omics  <- react_clinical_omics(source, sources = c("proteomics", "lipids"))
+```
+
+At full size all omics sources take about half a minute and 7 GB of memory
+(10 GB while they are generated), so choose `sources` or a smaller `n` where
+you can. Both functions can also take a cohort you supply (each person's long
+COVID group, registration route and infection date) and a planted `signal`.
+See [`inst/CLINICAL_SYNTHETIC.md`](inst/CLINICAL_SYNTHETIC.md) for the design
+and what is not generated yet.
+
+## Planting a known signal
+
+By default the synthetic survey, Clinical Study and hospital records are
+unrelated apart from age and sex. The signal functions let you build in
+relationships of your own, so you can check that an analysis recovers an
+answer you already know:
+
+- `react_signal_predictor()`, `react_signal_latent()` and
+  `react_signal_binary()` turn a table of paths into latent scores and 0/1
+  variables with a chosen prevalence.
+- `react_signal_onsets()` draws the date each person first has each outcome,
+  from a baseline rate and a hazard ratio before and after a date such as
+  their infection.
+- `react_hes(onsets = , codes = )` and `react_signal_records()` write those
+  onsets into hospital, GP (`NHSE_GDPPR`) and death (`NHSE_CIVREG_MORT`)
+  records, so that a person's first record of an outcome falls on its onset
+  date.
+- `react_clinical(signal = )` and `react_clinical_omics(signal = )` make
+  chosen omics features and clinic measures follow the scores.
+
+Every rate and effect size is one you supply; the package holds none from
+REACT. See [`inst/SIGNAL.md`](inst/SIGNAL.md) for a worked example. A planted
+signal is for testing code. It says nothing about REACT participants.
 
 ## What the synthetic data capture
 
@@ -423,6 +461,7 @@ to the nearest 5, and the tables passed formal disclosure review.
   sources, figures and method.
 - Linked hospital records whose amount and content depend on age and sex; see
   [Linked hospital records (HES)](#linked-hospital-records-hes).
+- In the Clinical Study, a person's `gender` agrees with their sex.
 
 **Not captured**
 
@@ -431,7 +470,12 @@ to the nearest 5, and the tables passed formal disclosure review.
   are unrelated. Pre-existing conditions do not affect PCR or antibody
   results, and nothing in the survey data affects a person's hospital records
   except their age and sex. So, once age and sex are allowed for, any other
-  comparison shows only chance differences (see below).
+  comparison shows only chance differences (see below). The only exception is
+  a relationship you plant yourself; see
+  [Planting a known signal](#planting-a-known-signal).
+- **GP records and death registrations by default.** Synthetic `NHSE_GDPPR`
+  and `NHSE_CIVREG_MORT` tables exist only for onsets you simulate and pass
+  to `react_signal_records()`.
 - **Follow-up of the same people.** Every row is a different person, even
   across rounds.
 - **Free text.** Write-in answers are replaced by the phrase `Synthetic response`.

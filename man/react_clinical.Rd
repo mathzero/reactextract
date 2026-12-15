@@ -10,7 +10,8 @@ react_clinical(
   profile = NULL,
   n = NULL,
   people = NULL,
-  seed = NULL
+  seed = NULL,
+  signal = NULL
 )
 }
 \arguments{
@@ -33,12 +34,54 @@ keep their row count.}
 \item{people}{Optional synthetic people to draw the cohort from: an
 extraction result with the \code{people-households/demographics} family, or a
 data frame with \code{SUBJECT_ID}, \code{sex} and \code{age}. Defaults to every person
-in \code{source}. Only adults with a recorded sex are drawn.}
+in \code{source}. Only adults with a recorded sex are drawn; when \code{people}
+holds exactly \code{n} of them, all are registrants. A data frame can also
+fix what would otherwise be drawn for a person, in any of these columns
+(a missing value leaves that person's draw as it is):
+\itemize{
+\item \code{lc_group}, \code{route}, \code{study} and \code{ethnicity_group}: the person's long
+COVID group, registration route, study and ethnic group anchors. Values
+must be levels of the profile's anchors (for the bundled profile:
+\code{"Asymptomatic"}, \code{"Long COVID"} or \code{"Non-persistent symptoms"};
+\code{"GE"} or \code{"LC"}; \code{"REACT-1"} or \code{"REACT-2"}; \code{"asian"}, \code{"black"},
+\code{"mixed"}, \code{"other"} or \code{"white"}). \code{ethnicity}, which \code{\link[=react_hes]{react_hes()}}
+reads, is not used here;
+\item \code{onset_date} (a \code{Date}): the person's symptom-onset or infection
+date. It is written to the onset and infection date columns of the
+registration table and the population table of infection dates (for
+everyone in \code{people}, registrants or not), and the person's
+registration, clinic and survey dates follow it, registration never
+before onset (see \code{inst/CLINICAL_SYNTHETIC.md}).
+}}
 
 \item{seed}{Random seed for synthetic tables; defaults to the source's
 seed. The same source, profile, people, \code{n} and seed always give the same
 tables, whichever \code{tables} are requested, and the global random number
 state is left unchanged.}
+
+\item{signal}{Optional planted signal: a list with
+\itemize{
+\item \code{scores}: a data frame with \code{SUBJECT_ID} and one numeric column per
+latent score, about standardised. People without a row, and missing
+scores, count as 0;
+\item \code{loadings}: a data frame with columns \code{table}, \code{feature}, \code{score} and
+\code{loading}. \code{\link[=react_clinical_signal_targets]{react_clinical_signal_targets()}} lists the tables and
+features that can be named: numeric columns of the wrangled list's
+tables (\code{table} is the path, such as \code{"clinic_data/assay/assay_t0"})
+and omics features (used by \code{\link[=react_clinical_omics]{react_clinical_omics()}}). Rows for the
+other function's tables are ignored, so one \code{signal} serves both.
+}
+
+A loaded feature's normal score \code{z} becomes
+\code{(sqrt(1 - sum(b^2)) * z + sum(b * s)) / sd}, with \code{b} its loadings, \code{s}
+the person's scores (centred among the table's rows) and \code{sd} the
+standard deviation of the numerator, before the value is read from the
+feature's distribution. The feature's released distribution is
+unchanged, and its rank correlation with a score of variance one is
+close to the loading. The squared loadings of a feature must sum to
+less than 1. The same scores apply at both visits of an omics
+measurement group; for a clinic column, give a row for each visit's
+table. Synthetic sources only.}
 }
 \value{
 A nested list of data frames, named like the real list.
@@ -67,10 +110,10 @@ Values follow the profile's distributions within sex, age group, long COVID
 group, main-cohort membership and the other anchors, and columns of one
 table follow its rank correlations; a person's tables share their anchors
 and identifiers. Follow-up values are correlated with the same person's
-baseline values, and dates in different tables follow the profile's
-intervals between them. Each main-cohort member also gets availability
-flags from the profile's patterns, which decide who has samples in
-\code{\link[=react_clinical_omics]{react_clinical_omics()}}. \code{inst/CLINICAL_SYNTHETIC.md} describes the design
-and what is not generated yet. \strong{Synthetic data are for learning and
-writing code, not for findings.}
+baseline values, dates in different tables follow the profile's intervals
+between them, and tables of one visit nest. Each main-cohort member also
+gets availability flags from the profile's patterns, which decide who has
+samples in \code{\link[=react_clinical_omics]{react_clinical_omics()}}. \code{inst/CLINICAL_SYNTHETIC.md} describes
+the design and what is not generated yet. \strong{Synthetic data are for learning
+and writing code, not for findings.}
 }

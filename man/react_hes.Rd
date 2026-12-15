@@ -10,7 +10,9 @@ react_hes(
   tables = c("apc", "op"),
   columns = NULL,
   seed = NULL,
-  chunk_size = 20000L
+  chunk_size = 20000L,
+  onsets = NULL,
+  codes = NULL
 )
 }
 \arguments{
@@ -19,8 +21,9 @@ react_hes(
 \item{people}{The participants: an extraction result from
 \code{\link[=react_extract]{react_extract()}}, or a data frame with a \code{SUBJECT_ID} column. For a
 synthetic source, a data frame also needs \code{sex} and \code{age} (and may have
-\code{age_date} and \code{ethnicity}); an extraction result without the
-\code{people-households/demographics} family has those added from \code{source}.}
+\code{age_date}, \code{ethnicity}, \code{activity} and \code{death_date}); an extraction
+result without the \code{people-households/demographics} family has those
+added from \code{source}.}
 
 \item{tables}{\code{"apc"} (admitted patient care), \code{"op"} (outpatients) or both.}
 
@@ -32,10 +35,25 @@ seed. The same source, people, seed and \code{chunk_size} always give the same
 records, and the global random number state is left unchanged.}
 
 \item{chunk_size}{Synthetic people generated at a time; lower it if memory
-is short.}
+is short. With \code{columns}, only those columns of each chunk are kept.}
+
+\item{onsets}{Synthetic sources only. Optional data frame with one row per
+person and outcome: \code{SUBJECT_ID}, \code{outcome_id}, \code{onset_date} and \code{source}
+(as returned by \code{react_signal_onsets()}). Needs \code{codes}.}
+
+\item{codes}{Synthetic sources only. Optional data frame of code lists with
+\code{outcome_id}, \code{coding_system} and \code{code}. Rows whose \code{coding_system} is
+\code{"ICD10"} are used, each code as a prefix after removing dots (\code{"I63"}
+covers \code{I630} to \code{I639}; one character covers a chapter letter; a code
+longer than four characters is cut to four). The
+reactAtlas \code{codes.csv} layout can be passed as it is: rows with \code{active}
+\code{FALSE}, or with \code{source_group} \code{"death"}, are left out. Pass only the
+outcomes that hospital records can hold. Without \code{onsets}, the codes are
+removed from everyone's records.}
 }
 \value{
-A named list of data frames, named like the REACT tables.
+A named list of data frames, named like the REACT tables. With
+\code{onsets}, the list has an \code{"onsets_not_written"} attribute.
 }
 \description{
 Returns REACT's linked HES admitted patient care (one row per episode) and
@@ -61,10 +79,83 @@ Synthetic records model each person's admissions and appointments by age
 and sex, calendar trends including COVID-19 admissions, spells of one or
 more episodes, day cases, length of stay, in-hospital deaths, diagnoses and
 procedures by age, sex and admission type, and outpatient courses. Other
-columns take plausible values independently of each other. A person's
-records depend only on their age and sex: synthetic test results, symptoms
-and reported conditions have no effect, though crude comparisons with them
-differ through age. See
+columns take plausible values independently of each other. By default a
+person's records depend only on their age and sex: synthetic test results,
+symptoms and reported conditions have no effect, though crude comparisons
+with them differ through age. See
 \code{inst/HES_SYNTHETIC.md} for what is and is not captured. \strong{Synthetic data
 are for learning and writing code, not for findings.}
+}
+\section{Building your own relationships into synthetic records}{
+
+Nothing in this section applies unless you ask for it. A \code{people} data frame
+may carry two more columns:
+\itemize{
+\item \code{activity}: the person's relative rate of hospital contact (1 = the usual
+rate for their age and sex; 2 = twice as many admissions and outpatient
+courses on average). Missing values are read as 1.
+\item \code{death_date}: the date the person dies. They have no admission, episode
+or appointment after it; a stay in progress on that date ends on it as an
+in-hospital death (\code{DISMETH} \code{"4"}, \code{DISDEST} \code{"79"}). The generator draws
+no in-hospital death of its own for a person with a \code{death_date}, so a
+date after March 2023 keeps them alive throughout the records.
+}
+
+\code{onsets} and \code{codes} fix when each person first has a record of chosen
+outcomes. Every outcome with ICD-10 rows in \code{codes} is "owned" by the
+caller:
+\itemize{
+\item a diagnosis code of an owned outcome is removed from every admission and
+appointment dated before the person's onset of that outcome (\code{ADMIDATE}
+for admissions, \code{APPTDATE} for appointments), and from people with no
+onset. A code that belongs to several owned outcomes stays only once the
+person has reached all of them. The other diagnosis columns stay
+consistent; a record left with no code gets \code{R69X}. The external cause
+columns of admissions (\code{CAUSE}, \code{CAUSE_3}, \code{CAUSE_4}) are blanked by the
+same rule.
+\item an onset whose \code{source} is \code{"hes_apc"} becomes an admission on
+\code{onset_date} whose primary diagnosis (\code{DIAG_4_01} of its first episode) is
+a code of the outcome, and one whose \code{source} is \code{"hes_op"} becomes an
+appointment on \code{onset_date} with that code in \code{DIAG_4_01}. The code
+follows the national mix for the person's age and sex among the outcome's
+codes; an outcome with no code in the national figures is written with
+its listed codes, padded to four characters with \code{X}. Onsets with any
+other \code{source} are taken to be recorded elsewhere on \code{onset_date}, and
+only lift the removal from that date.
+}
+
+An onset that cannot be written is listed, with a \code{reason}, in the
+\code{"onsets_not_written"} attribute of the result (a data frame with the
+columns of \code{onsets}; no rows when every onset was written). For five
+reasons the person is treated as having no onset of that outcome, so none
+of its codes appear in their records: \code{"before_window"} and
+\code{"after_window"} (a \code{"hes_apc"} or \code{"hes_op"} onset outside April 2015 to
+March 2023), \code{"before_birth"}, \code{"no_icd10_code"} (the outcome has no usable
+ICD-10 row in \code{codes}) and \code{"code_conflict"} (every code of the outcome
+also belongs to an owned outcome the person has not reached by then). Drop
+those rows from your own table of onsets, or give them another source
+before the call. For two reasons the onset stands and only its record is
+missing: \code{"after_death"} (any onset after the person's \code{death_date}, or
+after an in-hospital death the generator drew) and \code{"table_not_requested"}
+(a \code{"hes_op"} onset when \code{tables} is \code{"apc"}, or the reverse).
+\code{"person_not_in_people"} marks onsets of people who were not supplied.
+
+Give everyone a \code{death_date} (a far-future date for people who do not die)
+if you need to know every death: otherwise the generator still draws
+in-hospital deaths for people without one. They can be read from the
+admitted patient table as rows with \code{DISMETH} \code{"4"}, dated \code{DISDATE}.
+}
+
+\examples{
+source <- react_synthetic(n_per_round = c(REACT1_R08 = 10L), seed = 1L)
+people <- data.frame(SUBJECT_ID = 1:200, sex = c("Female", "Male"), age = 20:69)
+# invented values: person 1 first has a record of "stroke" as an admission
+onsets <- data.frame(SUBJECT_ID = 1, outcome_id = "stroke",
+                     onset_date = as.Date("2021-06-01"), source = "hes_apc")
+codes <- data.frame(outcome_id = "stroke", coding_system = "ICD10", code = c("I63", "I64"))
+hes <- react_hes(source, people, tables = "apc", onsets = onsets, codes = codes,
+                 columns = c("ADMIDATE", "DIAG_4_01", "DIAG_4_CONCAT"))
+apc <- hes$NHSE_HES_ADMITTED_PATIENTS
+apc[grepl("I6[34]", apc$DIAG_4_CONCAT), ]
+attr(hes, "onsets_not_written")
 }

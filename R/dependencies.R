@@ -464,11 +464,18 @@
   .dependency_split_ids(spec$levels[[1L]])
 }
 
+# Some rounds publish no U_GENDER response options (REACT-1 rounds 2-3); there
+# the raw codes 1 (male) and 2 (female) are still used. The sampler and the
+# setter must agree on this support, or male and female become unencodable.
+.gender_fallback_support <- c("1", "2")
+
 .dependency_encodable_levels <- function(spec, dictionary) {
   levels <- .dependency_predictor_levels(spec, dictionary)
   if (identical(spec$derivation_rule_id[[1L]], "gender_v1")) {
     occurrences <- .dependency_occurrences(spec, dictionary)
-    support <- .dependency_public_support(occurrences, dictionary)
+    support <- .dependency_public_support(
+      occurrences, dictionary, fallback = .gender_fallback_support
+    )
     mapping <- c(`0` = "not_specified", `1` = "male", `2` = "female",
                  `9` = "not_specified")
     encodable <- unique(unname(mapping[intersect(names(mapping), support)]))
@@ -922,7 +929,8 @@
       data, state,
       c(`0` = "not_specified", `1` = "male", `2` = "female",
         `9` = "not_specified"),
-      occurrences, dictionary, source, spec, fallback_support = c("1", "2")
+      occurrences, dictionary, source, spec,
+      fallback_support = .gender_fallback_support
     ))
   }
   if (rule == "ethnicity_broad_v1") {
@@ -1203,9 +1211,12 @@
 # sampling from it all but removes that level. That is harmless for a primary
 # suppressed cell (fewer than 10 records) but not for a large cell withheld by
 # complementary suppression. When the approved marginal draw implies a hidden
-# level is far larger than primary suppression allows, keep each row's
-# marginal state for that outcome level instead. No hidden count is estimated
-# or used for sampling.
+# level is far larger than primary suppression allows, rows whose marginal
+# state is a hidden level keep it; every other row keeps its conditional draw.
+# Only the hidden rows are kept because a marginal can itself withhold a large
+# level that the conditional table releases (REACT-1 rounds 1 and 4-7 withhold
+# U_GENDER "Male"), so copying the whole marginal state would erase that level.
+# No hidden count is estimated or used for sampling.
 .retain_marginal_for_hidden_levels <- function(data, predictor, source, round_id,
                                                spec, outcome, dictionary,
                                                records_per_hidden_level = 50) {
@@ -1228,7 +1239,8 @@
     released <- sum(counts[local], na.rm = TRUE)
     expected_hidden <- if (share < 1) released * share / (1 - share) else Inf
     if (expected_hidden >= records_per_hidden_level * length(hidden)) {
-      predictor[positions] <- original[positions]
+      keep <- positions[original[positions] %in% hidden]
+      predictor[keep] <- original[keep]
     }
   }
   predictor

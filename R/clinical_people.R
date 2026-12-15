@@ -30,9 +30,32 @@
   out
 }
 
+#' Clinical Study subject IDs of reactextract people
+#'
+#' The synthetic Clinical Study tables key people by `subject_id`, a
+#' nine-digit number like the real key. This gives the `subject_id` that
+#' [react_clinical()] and [react_clinical_omics()] make from each reactextract
+#' `SUBJECT_ID`, so that other tables for the same people can be joined to
+#' them.
+#'
+#' A synthetic ID (`SYN-SUBJECT-<round>-<number>`) becomes
+#' `100000000 + 1000000 * round index + number`, the round index being the
+#' round's position in `react_dictionary()$rounds$round_id`. An ID that is
+#' already a whole number is kept as it is.
+#'
+#' @param SUBJECT_ID reactextract `SUBJECT_ID`s: synthetic IDs or whole numbers.
+#' @return A numeric vector of clinical `subject_id`s, in the same order.
+#' @export
+#' @examples
+#' react_clinical_subject_id(c("SYN-SUBJECT-REACT1-R01-0000002", "200000017"))
+react_clinical_subject_id <- function(SUBJECT_ID) {
+  .clinical_subject_id(SUBJECT_ID)
+}
+
 # The synthetic REACT population: everyone in the source's synthetic people
 # (or `people`, an extraction result or a data frame with SUBJECT_ID, sex and
-# age, as for react_hes()), with sex as "1"/"2"
+# age, as for react_hes()), with sex as "1"/"2". A data frame's supplied
+# anchors and onset dates are kept (see .clinical_attach_supplied()).
 .clinical_population <- function(source, people) {
   if (is.null(people)) {
     if (!inherits(source, "react_synthetic_source")) {
@@ -40,7 +63,7 @@
     }
     people <- react_extract(source, families = "people-households/demographics", progress = FALSE)
   }
-  population <- .hes_people(people)
+  population <- .clinical_attach_supplied(.hes_people(people), people)
   population$subject_id <- .clinical_subject_id(population$SUBJECT_ID)
   population <- population[!duplicated(population$subject_id), , drop = FALSE]
   population[order(population$subject_id), , drop = FALSE]
@@ -191,7 +214,7 @@
   if (length(n) != 1L || is.na(n) || n < 1L) stop("`n` must be one positive whole number.", call. = FALSE)
   scale <- n / registration$n_persons
 
-  population <- .clinical_population(source, people)
+  population <- .clinical_check_supplied(.clinical_population(source, people), profile)
   adults <- which(!is.na(population$sex) & !is.na(population$age) & population$age >= 18)
   if (length(adults) < n) {
     stop("The synthetic people include ", length(adults), " adults, fewer than the ", n,
@@ -209,8 +232,11 @@
     # the kit knows anchors only for registrants, so for everyone else they
     # are "(missing)" (and main-cohort membership is "No")
     anchors <- setdiff(names(main), c("SUBJECT_ID", "subject_id", "sex_code", "age", "main", "registrant",
-                                      "followup", grep("^rank_", names(main), value = TRUE)))
+                                      "followup", "onset_date", grep("^rank_", names(main), value = TRUE)))
     for (anchor in anchors) extra[[anchor]] <- "(missing)"
+    # a supplied onset date also applies to people who didn't register, for
+    # the population tables
+    extra$onset_date <- rest$onset_date
     not_main <- setdiff(.clinical_stratum_labels(profile, "main_cohort"), unique(main$main_cohort[main$main]))
     if (length(not_main) > 0L) extra$main_cohort <- not_main[[1L]]
     extra$main <- FALSE
@@ -242,7 +268,9 @@
 }
 
 # Draw `n` registrants from `pool` and give them anchors, rankings and
-# availability flags
+# availability flags. A person's supplied anchors (`supplied_<anchor>`
+# columns of the pool) replace the drawn ones, and a supplied `onset_date` is
+# kept for the dates.
 .clinical_people <- function(pool, profile, tables, registration, n, scale) {
   anchors <- profile$anchors
   sex_labels <- .clinical_stratum_labels(profile, "sex")
@@ -274,6 +302,7 @@
     sex = pool$sex_label[chosen], age_group = pool$age_label[chosen],
     stringsAsFactors = FALSE
   )
+  supplied <- .clinical_supplied_rows(pool, chosen[order(out$subject_id)])
   out <- out[order(out$subject_id), , drop = FALSE]
   rownames(out) <- NULL
 
@@ -300,12 +329,16 @@
   out$main <- main
   out$registrant <- TRUE
 
-  # other anchors from their counts by age group, sex and main cohort
+  # other anchors from their counts by age group, sex and main cohort; a
+  # supplied anchor replaces the person's draw (which is still made, so that
+  # other people's draws don't depend on who has one)
   strata <- out[c("sex", "age_group", "main_cohort")]
   for (anchor in setdiff(names(anchors), c("sex", "age_group"))) {
     value <- rep("(missing)", n)
     drawn <- .clinical_draw_levels(.clinical_anchor_rows(profile, anchors[[anchor]]), strata, stats::runif(n))
     if (!is.null(drawn)) value <- drawn
+    fixed <- supplied[[anchor]]
+    if (!is.null(fixed)) value[!is.na(fixed)] <- fixed[!is.na(fixed)]
     out[[anchor]] <- value
   }
 
@@ -324,6 +357,7 @@
   t1 <- tables[tables$visit %in% "t1" & tables$kind == "table" & !is.na(tables$n_persons_main), , drop = FALSE]
   n_followup <- if (nrow(t1) == 0L) 0 else round(max(t1$n_persons_main) * scale)
   out$followup <- !is.na(out$rank_t1) & out$rank_t1 <= n_followup
+  out$onset_date <- supplied$onset_date
   attr(out, "flags") <- .clinical_flags(profile, out)
   attr(out, "scale") <- scale
   out
@@ -424,6 +458,16 @@
 # interval's quantiles. A table named "master" (combined_data_set.rds, not
 # generated) is resolved to the first wrangled table holding the column.
 # Returns dates keyed "table:column".
+#
+# A person's supplied onset date (`people$onset_date`) replaces the drawn
+# date that only starts intervals, and that person's later dates are built on
+# it: each interval is read from the part of its distribution that puts its
+# end date inside the dates the end date was released for, where there is
+# one (see .clinical_onset_interval()), and intervals that start from the
+# onset date share one probability, so they keep their order. Those people
+# get no placeholder dates. Every draw is still made for everyone, from the
+# dates as they would be without supplied ones, so other people's dates don't
+# change.
 .clinical_timing <- function(profile, tables, people) {
   timing <- profile$timing[profile$timing$source %in% .clinical_release_source, , drop = FALSE]
   if (nrow(timing) == 0L || !all(c("from", "to") %in% names(timing))) return(list())
@@ -451,31 +495,65 @@
     .clinical_draw_dates(.clinical_rows(profile$date_months, source_table, column),
                          .clinical_rows(profile$date_summary, source_table, column), nrow(people))
   }
+  onset <- if (is.null(people$onset_date)) rep(as.Date(NA), nrow(people)) else people$onset_date
+  fixed <- !is.na(onset)
+  roots <- setdiff(unique(timing$from_key), timing$to_key)
+  # `drawn` holds the dates as they are without any supplied onset date, and
+  # every random draw is made from them, so that the dates of people without
+  # a supplied date are the same whoever else has one; `dates` holds the dates
+  # returned, in which people with a supplied date have their own
+  drawn <- list()
   dates <- list()
-  for (key in setdiff(unique(timing$from_key), timing$to_key)) {
+  for (key in roots) {
     value <- draw_root(key)
+    if (!is.null(value)) drawn[[key]] <- value
+    if (any(fixed)) {
+      if (is.null(value)) value <- rep(as.Date(NA), nrow(people))
+      value[fixed] <- onset[fixed]
+    }
     if (!is.null(value)) dates[[key]] <- value
   }
+  shared <- list()
   repeat {
     added <- FALSE
     for (i in seq_len(nrow(timing))) {
       from <- timing$from_key[[i]]
       to <- timing$to_key[[i]]
       if (is.null(dates[[from]]) || !is.null(dates[[to]])) next
-      quantile <- .clinical_quantile_fun(unlist(timing[i, .clinical_quantile_columns], use.names = FALSE))
+      values <- unlist(timing[i, .clinical_quantile_columns], use.names = FALSE)
+      quantile <- .clinical_quantile_fun(values)
       if (is.null(quantile)) next
-      # a placeholder "from" date stands for an unknown date, so the interval
-      # starts from another person's real date instead
-      start <- dates[[from]]
-      fake <- .clinical_placeholder_month(format(start, "%Y-%m"))
-      real <- start[!is.na(start) & !fake]
-      if (any(fake) && length(real) > 0L) start[fake] <- real[sample.int(length(real), sum(fake), replace = TRUE)]
-      value <- start + round(quantile(stats::runif(nrow(people))))
-      dates[[to]] <- .clinical_placeholders(value, profile, main_tables, to)
+      value <- rep(as.Date(NA), nrow(people))
+      start <- drawn[[from]]
+      if (!is.null(start)) {
+        # a placeholder "from" date stands for an unknown date, so the interval
+        # starts from another person's real date instead
+        fake <- .clinical_placeholder_month(format(start, "%Y-%m"))
+        real <- start[!is.na(start) & !fake]
+        if (any(fake) && length(real) > 0L) start[fake] <- real[sample.int(length(real), sum(fake), replace = TRUE)]
+      }
+      u <- stats::runif(nrow(people))
+      if (!is.null(start)) {
+        value <- .clinical_placeholders(start + round(quantile(u)), profile, main_tables, to)
+        drawn[[to]] <- value
+      }
+      if (any(fixed)) {
+        u_fixed <- u[fixed]
+        if (from %in% roots) {
+          if (is.null(shared[[from]])) shared[[from]] <- u_fixed
+          u_fixed <- shared[[from]]
+        }
+        value[fixed] <- .clinical_onset_interval(dates[[from]][fixed], u_fixed, values,
+                                                 .clinical_date_window(profile, main_tables, to))
+      }
+      dates[[to]] <- value
       added <- TRUE
     }
     if (!added) break
   }
+  meta <- .clinical_onset_meta(timing, roots, main_tables)
+  if (any(fixed)) dates <- .clinical_onset_order(dates, meta, main_tables, fixed)
+  attr(dates, "onset") <- meta
   dates
 }
 

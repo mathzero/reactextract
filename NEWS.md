@@ -1,41 +1,112 @@
-# reactextract 0.6.0.9011 (development)
+# reactextract 0.7.0.9000
 
-- Adds the REACT Clinical Study generator. `react_clinical()`
-  returns the Clinical Study's wrangled release, the nested list saved as
-  `ge_lc_wrangled.rds`: synthetic tables from `react_synthetic()`, or the real
-  list from the new `react_wrangled()` source, which can also be checked
-  against a profile's inventory. Synthetic tables copy the inventory's table
-  paths, column names, order and classes, including tables covering the whole
-  REACT study (generated for every synthetic person), a branch for registrants
-  who weren't REACT participants, tables whose row count is suppressed (no
-  rows) and date limits. The cohort is drawn from the source's synthetic
-  people, and each `subject_id` is a nine-digit number made from the person's
-  `SUBJECT_ID`. Values follow the profile's distributions within sex, age
-  group, long COVID group, main-cohort membership and the other anchors;
-  columns of one table follow its rank correlations; follow-up values are
-  correlated with baseline values; dates in different tables follow the
-  profiled intervals; tables of one visit nest; and placeholder dates are kept.
-- `react_clinical_omics()` returns synthetic omics files for the same cohort,
-  each shaped like the object read from the real file (proteomics tables in
-  wide, long and stacked layouts, metabolomics tables, tximport lists of
-  RNA-seq matrices, genotype and autoantibody tables). Samples go to people
-  with the matching availability flag; values follow each platform's low-rank
-  structure and feature quantiles, with tables of the same measurements
-  sharing values.
-- `react_clinical_profile()` can also read one checked candidate of the
-  clinical inventory kit (v1.2) from a local folder
-  (`REACTEXTRACT_CLINICAL_PROFILE`) and records the kit version that wrote
-  it. Long proteomics tables take the source files' column order,
-  proteomics reference tables (name lookup, summaries) hold the generated
-  protein names, and placeholder dates appear at the counted rates. Tests use
-  an invented candidate. `inst/CLINICAL_SYNTHETIC.md` sets out the design and
-  what is still open.
-- Adds `clinical-profile-v1` (formally approved for release on 5 November
-  2026), so `react_clinical()` and `react_clinical_omics()` work without a
-  local candidate: `react_clinical_profile()` returns it by default, after
-  checking its approval record and pinned SHA-256; a local candidate stays
-  available for development.
-  `scripts/clinical/` builds the profile from the kit's v1.2 candidate (only
+## Synthetic REACT-1/2 data
+
+- Synthetic REACT-1 rounds 1 and 4 to 7 are no longer almost all female (99%
+  had code 2). Their approved gender marginals withhold "Male" by complementary
+  suppression, and the generator copied that marginal over the approved
+  outcome-by-gender table, which releases it. Rounds 2 and 3 are no longer 36%
+  missing and 72% male among the rest. These rounds publish no gender response
+  options, so male and female couldn't be drawn from the outcome-by-gender
+  table. All seven rounds now follow that table: 44% to 46% male.
+- When an outcome-conditional table hides a large predictor level, only the
+  people drawn into that level keep their marginal state; everyone else keeps
+  their conditional draw. Previously everyone with that outcome took the
+  marginal state, which also overrode the released levels. Released levels and
+  their missing shares now follow the approved tables more closely. For
+  example, missing COVID-19 history in round 1 is about 36% (approved 37%; was
+  17%), and missing economic activity in round 13 about 38% (approved 40%; was
+  25%). The retained hidden levels (such as IMD quintile 1 and North East) keep
+  their previous shares.
+- The same seed now gives different synthetic data from 0.7.0.
+
+## Synthetic Clinical Study omics
+
+- `react_clinical_omics()` gains `progress` (on by default in interactive
+  sessions), which reports the cohort, each source and each of its objects
+  with elapsed time, as `react_extract()` does. `sources` and `progress` are
+  checked.
+- It is about five times faster: all ten sources at the profile's full size
+  took 172 seconds and now take about 30 (proteomics alone 132 seconds, now 7),
+  and proteomics needs 6 GB at the peak instead of 9 GB. Random identifiers
+  are pasted as vectors, long tables are built column by column, large
+  matrices are filled in place, and each person's linked identifiers are made
+  once per call.
+- A column recording the visit in an omics samples table (such as
+  `timepoint`) holds each sample's own visit; it was drawn at random.
+- As many people have samples at both visits as in the real files: all Olink
+  samples come in pairs (148 of 1,250 follow-up samples had a baseline
+  sample), and 1,280 Alamar (was 354) and 515 lipid (was 80) follow-up samples
+  have one. Follow-up samples are drawn first and the profile's number of them
+  get a baseline sample too.
+- In long proteomics tables, a protein keeps one name, gene name and UniProt
+  ID (they varied row by row: about 280 UniProt IDs for each Olink protein),
+  a plate belongs to a sample, and plates and wells repeat across samples, as
+  does a person's Olink `u_passcode`. The stacked table's proteins and the
+  kit's rounding of counts to 5 are now allowed for when deciding which
+  columns describe a protein. The proteomics tables take 3.8 GB at full size
+  instead of 4.6 GB.
+- These changes give different synthetic omics files from 0.7.0 for the same
+  seed.
+- The help for `react_clinical()` and `react_clinical_omics()`, the README and
+  `inst/CLINICAL_SYNTHETIC.md` no longer say that the profile isn't bundled,
+  that visit stability, availability and timing aren't modelled, or that long
+  tables' column order isn't known. They give the time and memory a full run
+  needs, how to reuse the synthetic people across calls, and what is still
+  open.
+
+## Planting a known signal in synthetic data
+
+- New signal functions plant a relationship you choose, so an analysis can be
+  checked against a known answer. `react_signal_predictor()` sums the paths
+  into each node of a path table, `react_signal_latent()` gives standardised
+  latent scores with a chosen share of explained variance,
+  `react_signal_binary()` draws 0/1 variables at a chosen prevalence and
+  `react_signal_onsets()` draws outcome onset dates from a baseline rate and a
+  log hazard ratio before and after each person's change date. They are base
+  R and hold no numbers from REACT: you supply every rate and effect size.
+  See `inst/SIGNAL.md`.
+- New `react_signal_records()` writes synthetic GP records (`NHSE_GDPPR`) and
+  death registrations (`NHSE_CIVREG_MORT`) in the real column layouts for a
+  set of onsets, with background GP records that follow age and
+  `people$activity`. The background rates, codes and entry delays are
+  invented.
+- `react_hes()` gains `onsets` and `codes` for synthetic sources. ICD-10
+  codes of the outcomes you list are held back from a person's admissions and
+  appointments until their onset date, and an onset first recorded in
+  hospital is written as an admission or appointment on that date. With
+  `react_signal_records()` this makes a person's first record of an outcome,
+  in any source, fall on its onset date. Onsets that cannot be written come
+  back, with a reason, in the `"onsets_not_written"` attribute.
+- A `people` data frame given to `react_hes()` may carry `activity` (relative
+  rate of hospital contact) and `death_date` (no records after it).
+- `react_hes()` keeps only the requested `columns` of each chunk of people,
+  so a few columns of many people need far less memory.
+- `react_clinical()` and `react_clinical_omics()` accept a supplied cohort: a
+  `people` data frame may fix each person's long COVID group, registration
+  route, study and ethnic group (`lc_group`, `route`, `study`,
+  `ethnicity_group`) and their infection date (`onset_date`). Registration,
+  clinic and survey dates follow a supplied date.
+- Both gain `signal = list(scores, loadings)`, which makes chosen omics
+  features and numeric clinic columns follow person-level scores while each
+  keeps its released distribution. `react_clinical_signal_targets()` lists
+  what can be loaded, and `react_clinical_subject_id()` gives the Clinical
+  Study `subject_id` for a reactextract `SUBJECT_ID`.
+- Without the new arguments and columns, `react_hes()` and
+  `react_clinical_omics()` return exactly what they did before for the same
+  people and seed. `react_clinical()` does too, apart from the two changes
+  below.
+
+## Synthetic Clinical Study
+
+- A column that records an anchor now agrees with it: `gender` and
+  `gender_group` follow the person's sex and `lc_ever_categorical` follows
+  the long COVID group. For existing seeds these columns change in
+  `registration_data`, `survey_t0` and `nhs_record_age_gender_ethnicity`, and
+  in their `non_reacters` copies.
+- A follow-up table requested without its baseline table now has the same
+  values as when every table is requested.
+
 # reactextract 0.7.0
 
 The first release since 0.5.6. It brings together development versions

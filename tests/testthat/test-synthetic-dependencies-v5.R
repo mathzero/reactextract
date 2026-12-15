@@ -468,6 +468,12 @@ test_that("scalar dependency setters emit only support valid for that round", {
     )
     expect_equal(generated$U_GENDER, gender_cases[[round_id]], info = round_id)
     expect_true("not_specified" %in% .dependency_predictor_levels(spec, dictionary))
+    # The sampler must be able to draw every level the setter can write.
+    expect_true(
+      all(c("male", "female", "missing") %in%
+        .dependency_encodable_levels(spec, dictionary)),
+      info = round_id
+    )
     if (round_id %in% c("react1.r02", "react2.r01")) {
       expect_false("not_specified" %in% .dependency_encodable_levels(spec, dictionary))
     }
@@ -559,6 +565,35 @@ test_that("key-worker negative and unknown options retain their meaning", {
     .dependency_predictor_state(generated, spec, dictionary),
     "unknown_or_missing"
   )
+})
+
+test_that("a hidden level is retained without erasing released levels", {
+  dictionary <- react_dictionary()
+  spec <- .dependency_specs(dictionary, "react1.r01")
+  spec <- spec[spec$dependency_id == "dep.react1.gender", , drop = FALSE]
+  # The conditional table releases male and female but hides not_specified.
+  source <- list(profile = list(dependency_counts = data.frame(
+    dependency_id = "dep.react1.gender", round_id = "react1.r01",
+    outcome_id = "react1_pcr_positive", predictor_id = "gender",
+    outcome_level = "negative",
+    predictor_level = c("male", "female", "not_specified", "missing"),
+    count = c(100000, 100000, NA, NA),
+    suppressed = c(FALSE, FALSE, TRUE, TRUE),
+    stringsAsFactors = FALSE
+  )))
+  # The marginal draw withholds male, as the REACT-1 round 1 marginal does.
+  data <- data.frame(U_GENDER = c(rep(2, 1980L), rep(0, 20L)))
+  original <- .dependency_predictor_state(data, spec, dictionary)
+  predictor <- rep(c("male", "female"), 1000L)
+  outcome <- rep("negative", 2000L)
+
+  retained <- .retain_marginal_for_hidden_levels(
+    data, predictor, source, "react1.r01", spec, outcome, dictionary
+  )
+  hidden <- original == "not_specified"
+  expect_true(all(retained[hidden] == "not_specified"))
+  expect_identical(retained[!hidden], predictor[!hidden])
+  expect_gt(mean(retained == "male"), 0.45)
 })
 
 test_that("all reviewed round dependencies finish in their sampled or missing state", {

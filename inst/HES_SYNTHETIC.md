@@ -52,10 +52,12 @@ Codes use HES formats:
 
 ## What the synthetic records capture
 
-Each person's records depend on their age and sex in the REACT data, and on
-nothing else in it. Their age is taken to apply on 1 April 2021 (or on
-`age_date`, if you give one), so they age through the records. Their REACT
-ethnic group fills `ETHNOS`.
+By default, each person's records depend on their age and sex in the REACT
+data, and on nothing else in it. Their age is taken to apply on 1 April 2021
+(or on `age_date`, if you give one), so they age through the records. Their
+REACT ethnic group fills `ETHNOS`. Nothing else changes a person's records
+unless you ask for it: see "Building your own relationships into the records"
+below.
 
 - **Who uses hospitals, and how much.** Admission and appointment rates depend
   on age and sex. Some people use hospitals far more than others, and people
@@ -82,14 +84,18 @@ ethnic group fills `ETHNOS`.
   HRG, geography and similar columns take plausible values chosen
   independently. Residence fields stay the same for a person. Provider and
   specialty stay the same within a spell or outpatient course.
-- **No link to the rest of the REACT data.** Test results, symptoms,
-  pre-existing conditions, recent hospital attendance (`HOSP01`–`HOSP05`) and
-  vaccination have no effect on a person's records. A positive synthetic swab
-  does not make a later COVID-19 admission more likely, and someone who
-  reported diabetes is no more likely to have a diabetes code than others of
-  the same age and sex. Ethnicity affects only `ETHNOS`.
-- **No deaths outside hospital**, and no mortality register.
-- **No GP, A&E or critical care records** (planned).
+- **No link to the rest of the REACT data, unless you build one.** By
+  default, test results, symptoms, pre-existing conditions, recent hospital
+  attendance (`HOSP01`–`HOSP05`) and vaccination have no effect on a person's
+  records. A positive synthetic swab does not make a later COVID-19 admission
+  more likely, and someone who reported diabetes is no more likely to have a
+  diabetes code than others of the same age and sex. Ethnicity affects only
+  `ETHNOS`.
+- **No deaths outside hospital**, and no mortality register. If you give a
+  `death_date`, a person's records stop on it (see below).
+- **No GP, A&E or critical care records** from `react_hes()`.
+  `react_signal_records()` writes simple GP and death registration tables for
+  outcomes you simulate (see `SIGNAL.md`).
 - **Some differences from REACT's aggregates:**
   - emergency admissions are 37% of episodes, against REACT's 33%;
   - delivery episodes are 1.2%, against 3.2%;
@@ -98,6 +104,9 @@ ethnic group fills `ETHNOS`.
   See `scripts/hes/VALIDATION.md` in the source repository.
 
 ## Differences that come only from age and sex
+
+This section describes the default records, with none of the options in the
+next section.
 
 Synthetic pre-existing conditions, and PCR and antibody results, also depend
 on age (see `CONDITION_AGE_GRADIENTS.md`). So crude comparisons between survey
@@ -112,6 +121,125 @@ are allowed for. In 50,000 synthetic people in each of REACT-1 rounds 8 and
 
 Use this to practise adjusting for confounding. The figures describe the
 generator, not REACT participants.
+
+## Building your own relationships into the records
+
+To test analysis code against a known answer, you can decide parts of a
+person's synthetic records yourself. Everything here is optional and applies
+to synthetic sources only. Without it, the records are exactly the default
+ones described above, and the same seed gives the same records as before.
+
+All of it needs your own `people` data frame (`SUBJECT_ID`, `sex`, `age`, and
+optionally `age_date` and `ethnicity`), which may carry two more columns:
+
+| Column | Meaning |
+|---|---|
+| `activity` | Relative rate of hospital contact. 1 is the usual rate for the person's age and sex; 2 gives twice as many admissions and outpatient courses on average. Missing is read as 1. |
+| `death_date` | The date the person dies. They have no admission, episode or appointment after it. A stay in progress on that date ends on it as an in-hospital death (`DISMETH` `"4"`, `DISDEST` `"79"`). |
+
+The generator draws no in-hospital death of its own for a person with a
+`death_date`. People without one can still die in hospital, as by default. To
+know every death, give everyone a `death_date`, with a far-future date for
+people who do not die.
+
+### Outcomes you own
+
+`onsets` and `codes` fix the date on which each person first has a hospital
+record of chosen outcomes:
+
+- `codes` has `outcome_id`, `coding_system` and `code`. Rows with
+  `coding_system` `"ICD10"` are used, each code as a prefix after removing
+  dots: `I63` covers `I630` to `I639`, and one letter covers a chapter. The
+  reactAtlas `codes.csv` can be passed as it is; rows with `active` `FALSE` or
+  `source_group` `"death"` are left out. Every outcome with a row is "owned".
+- `onsets` has one row per person and outcome: `SUBJECT_ID`, `outcome_id`,
+  `onset_date` and `source`, as `react_signal_onsets()` returns them.
+
+```r
+source <- react_synthetic(n_per_round = c(REACT1_R08 = 10L), seed = 1L)
+people <- data.frame(SUBJECT_ID = 1:2000, sex = c("Female", "Male"), age = 40:79,
+                     activity = 1, death_date = as.Date("2100-01-01"))
+# invented values
+codes <- data.frame(outcome_id = "stroke", coding_system = "ICD10", code = c("I63", "I64"))
+onsets <- data.frame(SUBJECT_ID = c(1, 2, 3), outcome_id = "stroke",
+                     onset_date = as.Date(c("2021-06-01", "2022-02-10", "2019-11-05")),
+                     source = c("hes_apc", "hes_op", "gp"))
+hes <- react_hes(source, people, onsets = onsets, codes = codes,
+                 columns = c("ADMIDATE", "APPTDATE", "DIAG_4_01", "DIAG_4_CONCAT"))
+attr(hes, "onsets_not_written")
+```
+
+With these arguments:
+
+- **No code of an owned outcome appears before the person's onset.** It is
+  removed from every admission dated (`ADMIDATE`) and every appointment dated
+  (`APPTDATE`) before the onset, and from everyone with no onset. From the
+  onset date, the person's records can hold the code as they otherwise would.
+  A code that belongs to several owned outcomes stays only once the person
+  has reached all of them.
+- **The diagnosis columns stay consistent.** The next code moves up, and
+  `DIAG_4_01`–`DIAG_4_12`, `DIAG_3_01`–`DIAG_3_12`, the two `CONCAT` columns,
+  `DIAG_COUNT`, and the outpatient `DIAG_01`–`DIAG_12` and `NODIAGS` all agree.
+  An episode left with no code gets `R69X`, as an outpatient appointment with
+  no diagnosis does. The external cause columns of admissions (`CAUSE`,
+  `CAUSE_3`, `CAUSE_4`) are blanked by the same rule.
+- **An onset with source `"hes_apc"` becomes an admission on `onset_date`.**
+  The primary diagnosis of its first episode is a code of the outcome, chosen
+  by the national mix for the person's age and sex among the outcome's codes.
+  Admission method, length of stay, further episodes, secondary diagnoses,
+  procedures and the other columns are filled as for any admission with that
+  diagnosis. Other admissions move so that none overlaps it. Two onsets of one
+  person on the same day share a spell, as the first two episodes.
+- **An onset with source `"hes_op"` becomes an appointment on `onset_date`**
+  with a code of the outcome in `DIAG_4_01`, as the first attendance of a
+  course.
+- **An onset with any other source** (such as `"gp"` or `"deaths"`) is taken
+  to be recorded elsewhere on that date. No hospital record is written, and
+  the outcome's codes are allowed from then on.
+- An outcome whose codes are all unknown to the national figures (for example
+  `U09.9`) is written with its listed codes, padded to four characters with
+  `X`.
+
+Removal leaves every other random draw as it was: with `codes` and no
+`onsets`, the records are the default ones without the owned codes.
+
+### Onsets that are not written
+
+The result has an `"onsets_not_written"` attribute: the rows of `onsets` for
+which no record was written, with a `reason`. It has no rows when every onset
+was written.
+
+| `reason` | When | The person is treated as |
+|---|---|---|
+| `before_window`, `after_window` | A `"hes_apc"` or `"hes_op"` onset outside April 2015 to March 2023 | having no onset |
+| `before_birth` | A `"hes_apc"` or `"hes_op"` onset before the person's birth | having no onset |
+| `no_icd10_code` | A `"hes_apc"` or `"hes_op"` onset of an outcome with no usable ICD-10 row | having no onset |
+| `code_conflict` | Every code of the outcome also belongs to another owned outcome the person has not reached by then | having no onset |
+| `after_death` | Any onset after the person's `death_date`, or after an in-hospital death the generator drew | having the onset (there are no later records) |
+| `table_not_requested` | A `"hes_op"` onset when `tables = "apc"`, or the reverse | having the onset |
+| `person_not_in_people` | The `SUBJECT_ID` is not in `people` | not applicable |
+
+Where the person is treated as having no onset, none of the outcome's codes
+appear in their records. Remove those rows from your own table of onsets (or
+give them another source before the call), so that it still says when each
+outcome is first recorded.
+
+### Points to plan for
+
+- Ask for both tables in one call. A person's records are not the same in a
+  second call for a different set of tables, people or chunk size.
+- Onset dates before April 2015 cannot be hospital records. Give them a
+  source other than `"hes_apc"` and `"hes_op"`.
+- Pass only the outcomes that hospital records can hold. A list that covers a
+  whole chapter removes that chapter from everyone without the onset.
+- When one owned outcome's list lies inside another's (say ischaemic stroke
+  inside any stroke), an onset of the narrower one can be written only once
+  the person has reached the wider one.
+- With `columns`, only those columns of each chunk of people are kept, so a
+  few columns of many people need little memory.
+- Read in-hospital deaths from the admitted patient table as the rows with
+  `DISMETH` `"4"` (the last episode of the stay; `DISDEST` is `"79"`). The
+  date of death is `DISDATE`.
 
 ## Sources
 

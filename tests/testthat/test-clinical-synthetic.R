@@ -350,9 +350,10 @@ test_that("omics samples belong to flagged people of the same cohort", {
   wide <- panel$df_panel_a
   ids <- as.numeric(wide$subject_id)
   expect_true(all(ids %in% t0$subject_id))
-  # 40 follow-up samples, from the follow-up group; some have no baseline sample
-  expect_lte(sum(duplicated(ids)), 40L)
-  expect_gt(sum(duplicated(ids)), 10L)
+  # 40 follow-up samples, from the follow-up group; the samples table's 220
+  # people with 240 samples means 20 people have samples at both visits
+  expect_identical(sum(duplicated(ids)), 20L)
+  expect_identical(length(unique(ids)), 220L)
   expect_true(all(ids[duplicated(ids)] %in% t1$subject_id))
   carriers <- omics$gene
   expect_identical(nrow(carriers), 45L)
@@ -398,6 +399,107 @@ test_that("follow-up omics samples are correlated with baseline samples", {
   later <- later[match(base$subject_id, later$subject_id), ]
   expect_gt(stats::cor(base$f3, later$f3, method = "spearman"), 0.4)
   expect_error(react_clinical_omics(source, sources = "bloods", profile = profile), "Unknown or unprofiled omics source")
+})
+
+test_that("a sample's visit column holds its own visit", {
+  wide <- as.data.frame(panel$df_panel_a)
+  expect_identical(as.vector(table(wide$timepoint)), c(200L, 40L))
+  second <- duplicated(wide$subject_id)
+  # rows hold the baseline samples first, so a person's second row is their follow-up
+  expect_true(all(wide$timepoint[second] == "followup"))
+  expect_true(all(wide$timepoint[wide$subject_id %in% wide$subject_id[second] & !second] == "baseline"))
+  expect_identical(.clinical_omics_paired(profile, profile$omics_platform[1L, ], 0.5), 10)
+  rna <- profile$omics_platform[profile$omics_platform$platform == "rna_seq", ]
+  expect_true(is.na(.clinical_omics_paired(profile, rna, 1)))
+})
+
+test_that("visit columns are found by their counts, not their names", {
+  level_rows <- function(column, levels, counts) {
+    data.frame(source = "s", table = "t/samples", column = column, stratum_var = "all", stratum = NA,
+               level = levels, level_order = seq_along(levels), n_rows = counts, stringsAsFactors = FALSE)
+  }
+  mini <- list(
+    columns = data.frame(source = "s", table = "t/samples", column = c("visit", "round", "arm", "site"),
+                         role = c("categorical", "coded_numeric", "categorical", "identifier"),
+                         stringsAsFactors = FALSE),
+    categorical = rbind(level_rows("visit", c("V1", "V2"), c(200, 40)),
+                        level_rows("round", c("1", "2"), c(40, 200)),
+                        level_rows("arm", c("A", "B"), c(120, 120)),
+                        level_rows("site", c("X", "Y"), c(200, 40)))
+  )
+  platform <- data.frame(n_samples_t0 = 198, n_samples_t1 = 42)
+  found <- .clinical_omics_visit_columns(mini, "s", "t/samples", platform)
+  expect_identical(found, list(visit = c(t0 = "V1", t1 = "V2"), round = c(t0 = "2", t1 = "1")))
+  # equal counts: the first level in the kit's order is the baseline
+  mini$categorical <- level_rows("arm", c("Later", "Earlier"), c(120, 120))
+  even <- data.frame(n_samples_t0 = 120, n_samples_t1 = 120)
+  expect_identical(.clinical_omics_visit_columns(mini, "s", "t/samples", even),
+                   list(arm = c(t0 = "Later", t1 = "Earlier")))
+  expect_identical(.clinical_omics_visit_columns(mini, "s", "t/samples", data.frame(n_samples_t0 = 240, n_samples_t1 = NA)),
+                   list())
+})
+
+test_that("long proteomics tables keep one name per protein, and repeated identifiers repeat", {
+  skip_if(!nzchar(system.file("extdata", "clinical-profile.rds", package = "reactextract")),
+          "No bundled clinical profile")
+  bundled <- react_clinical_profile("")
+  proteomics <- react_clinical_omics(source, sources = "proteomics", profile = bundled, n = 200L)$proteomics
+  most <- function(x, by) max(tapply(x, by, function(v) length(unique(v[!is.na(v)]))))
+  olink <- as.data.frame(proteomics$df_olink)
+  for (name in c("uni_prot", "assay", "uniprot_id", "protein_original_name")) {
+    expect_identical(most(olink[[name]], olink$olink_id), 1L, info = name)
+  }
+  samples <- olink[!duplicated(olink$sample_id), ]
+  expect_lt(length(unique(samples$plate_id)), nrow(samples))
+  # a code with as many values as people stays with the person
+  expect_identical(most(samples$u_passcode, samples$subject_id), 1L)
+  # every Olink follow-up sample has a baseline sample, as in the real file
+  expect_identical(2L * sum(duplicated(samples$subject_id)), nrow(samples))
+  expect_identical(unique(samples$timepoint[duplicated(samples$subject_id)]), "Second visit")
+  stacked <- as.data.frame(proteomics$df_allplats)
+  protein <- paste(stacked$platform, stacked$protein_cleaned)
+  for (name in c("protein_original_name", "gene_name", "uniprot_id")) {
+    expect_identical(most(stacked[[name]], protein), 1L, info = name)
+  }
+  # a plate is a sample's, not a row's
+  expect_lte(most(stacked$plate_id, paste(stacked$platform, stacked$sample_id)), 1L)
+})
+
+test_that("omics generation reports progress only when asked, without changing the files", {
+  expect_silent(quiet <- react_clinical_omics(source, sources = "gene", profile = profile, progress = FALSE))
+  expect_identical(quiet, omics["gene"])
+  messages <- testthat::capture_messages(
+    loud <- react_clinical_omics(source, sources = c("panel", "gene"), profile = profile, progress = TRUE)
+  )
+  expect_identical(loud, omics[c("panel", "gene")])
+  expect_true(all(startsWith(messages, "[reactextract] ")))
+  expect_match(messages, "Stage: drawing the Clinical Study cohort", all = FALSE, fixed = TRUE)
+  expect_match(messages, "Stage complete: drawing the Clinical Study cohort | stage", all = FALSE, fixed = TRUE)
+  expect_match(messages, "Omics source 1/2: panel", all = FALSE, fixed = TRUE)
+  expect_match(messages, "panel 1/7: df_panel_a", all = FALSE, fixed = TRUE)
+  expect_match(messages, "Omics source complete: panel | 6 objects | source [0-9.]+ s | elapsed [0-9.]+ s", all = FALSE)
+  expect_match(messages, "Omics source complete: gene | 45 rows x 2 columns", all = FALSE, fixed = TRUE)
+  # a source holding one object announces no objects
+  expect_false(any(grepl("gene 1/", messages, fixed = TRUE)))
+  expect_error(react_clinical_omics(source, profile = profile, progress = NA), "`progress` must be TRUE or FALSE")
+  expect_error(react_clinical_omics(source, sources = character(), profile = profile), "`sources` must be")
+  expect_error(react_clinical_omics(source, sources = 1, profile = profile), "`sources` must be")
+})
+
+test_that("omics size descriptions name rows, matrices and objects", {
+  expect_identical(.clinical_omics_size(data.frame(a = 1:3, b = 1:3)), "3 rows x 2 columns")
+  expect_identical(.clinical_omics_size(matrix(0, 60610, 2)), "60,610 x 2 matrix")
+  expect_identical(.clinical_omics_size(list(a = 1)), "1 object")
+  expect_identical(.clinical_omics_size("no"), "1 value")
+})
+
+test_that("shapes fill letters and digits by position and stay unique when asked", {
+  rows <- data.frame(stratum_var = "all", level = c("AA-99", "9A"), n_rows = c(30, 10), stringsAsFactors = FALSE)
+  value <- .hes_with_seed(1L, .clinical_draw_shapes(rows, 500L, unique = TRUE))
+  expect_length(value, 500L)
+  expect_true(all(grepl("^([A-Z]{2}-[0-9]{2}|[0-9][A-Z])$", value)))
+  expect_false(anyDuplicated(value[nchar(value) == 5L]) > 0L)
+  expect_identical(value, .hes_with_seed(1L, .clinical_draw_shapes(rows, 500L, unique = TRUE)))
 })
 
 test_that("the release profile keeps only what the generator reads, and generates the same data", {

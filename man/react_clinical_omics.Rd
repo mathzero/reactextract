@@ -10,7 +10,9 @@ react_clinical_omics(
   profile = NULL,
   n = NULL,
   people = NULL,
-  seed = NULL
+  seed = NULL,
+  progress = interactive(),
+  signal = NULL
 )
 }
 \arguments{
@@ -32,12 +34,58 @@ keep their row count.}
 \item{people}{Optional synthetic people to draw the cohort from: an
 extraction result with the \code{people-households/demographics} family, or a
 data frame with \code{SUBJECT_ID}, \code{sex} and \code{age}. Defaults to every person
-in \code{source}. Only adults with a recorded sex are drawn.}
+in \code{source}. Only adults with a recorded sex are drawn; when \code{people}
+holds exactly \code{n} of them, all are registrants. A data frame can also
+fix what would otherwise be drawn for a person, in any of these columns
+(a missing value leaves that person's draw as it is):
+\itemize{
+\item \code{lc_group}, \code{route}, \code{study} and \code{ethnicity_group}: the person's long
+COVID group, registration route, study and ethnic group anchors. Values
+must be levels of the profile's anchors (for the bundled profile:
+\code{"Asymptomatic"}, \code{"Long COVID"} or \code{"Non-persistent symptoms"};
+\code{"GE"} or \code{"LC"}; \code{"REACT-1"} or \code{"REACT-2"}; \code{"asian"}, \code{"black"},
+\code{"mixed"}, \code{"other"} or \code{"white"}). \code{ethnicity}, which \code{\link[=react_hes]{react_hes()}}
+reads, is not used here;
+\item \code{onset_date} (a \code{Date}): the person's symptom-onset or infection
+date. It is written to the onset and infection date columns of the
+registration table and the population table of infection dates (for
+everyone in \code{people}, registrants or not), and the person's
+registration, clinic and survey dates follow it, registration never
+before onset (see \code{inst/CLINICAL_SYNTHETIC.md}).
+}}
 
 \item{seed}{Random seed for synthetic tables; defaults to the source's
 seed. The same source, profile, people, \code{n} and seed always give the same
 tables, whichever \code{tables} are requested, and the global random number
 state is left unchanged.}
+
+\item{progress}{Show progress: the cohort, then each source and each of
+its objects, with elapsed time. Defaults to on in interactive R sessions
+and off in scripts.}
+
+\item{signal}{Optional planted signal: a list with
+\itemize{
+\item \code{scores}: a data frame with \code{SUBJECT_ID} and one numeric column per
+latent score, about standardised. People without a row, and missing
+scores, count as 0;
+\item \code{loadings}: a data frame with columns \code{table}, \code{feature}, \code{score} and
+\code{loading}. \code{\link[=react_clinical_signal_targets]{react_clinical_signal_targets()}} lists the tables and
+features that can be named: numeric columns of the wrangled list's
+tables (\code{table} is the path, such as \code{"clinic_data/assay/assay_t0"})
+and omics features (used by \code{\link[=react_clinical_omics]{react_clinical_omics()}}). Rows for the
+other function's tables are ignored, so one \code{signal} serves both.
+}
+
+A loaded feature's normal score \code{z} becomes
+\code{(sqrt(1 - sum(b^2)) * z + sum(b * s)) / sd}, with \code{b} its loadings, \code{s}
+the person's scores (centred among the table's rows) and \code{sd} the
+standard deviation of the numerator, before the value is read from the
+feature's distribution. The feature's released distribution is
+unchanged, and its rank correlation with a score of variance one is
+close to the loading. The squared loadings of a feature must sum to
+less than 1. The same scores apply at both visits of an omics
+measurement group; for a clinic column, give a row for each visit's
+table. Synthetic sources only.}
 }
 \value{
 A named list by source.
@@ -52,11 +100,24 @@ proteomics tables, or a tximport list of RNA-seq matrices).
 }
 \details{
 Samples go to people with the matching availability flag, drawn from the
-profile's availability patterns. Values come from each platform's low-rank
-structure and feature quantiles; tables that hold the same measurements
-(such as raw and normalised values, or one platform's rows in a table that
-stacks several) share samples and values. A follow-up sample is correlated
-with the same person's baseline sample feature by feature.
+profile's availability patterns. As many people as in the real file have
+samples at both visits, and a column recording the visit (such as
+\code{timepoint}) holds each sample's own visit. Values come from each
+platform's low-rank structure and feature quantiles; tables that hold the
+same measurements (such as raw and normalised values, or one platform's
+rows in a table that stacks several) share samples and values. A follow-up
+sample is correlated with the same person's baseline sample feature by
+feature. In long tables, columns describing a protein (names, gene names,
+UniProt IDs) have one value per protein, and identifiers such as plates
+repeat across samples.
+
+At the profile's full size, all sources together take about half a minute
+and 7 GB of memory (proteomics 3.8 GB, the RNA-seq matrices 3 GB), and
+about 10 GB while they are generated. Use \code{n} or \code{sources} for less. Each
+call first extracts the source's synthetic people; to generate sources in
+separate calls, extract them once with
+\code{react_extract(source, families = "people-households/demographics")} and
+pass the result as \code{people}.
 
 Long tables take the source files' column order and classes, and reference
 tables without people (such as the proteomics name lookup) are generated
@@ -66,4 +127,15 @@ samples aren't linked to people because the sequencing manifests aren't
 generated. There is no real-data path: in the secure environment, read the
 files themselves. \strong{Synthetic data are for learning and writing code, not
 for findings.}
+
+A \code{signal} can be planted in the features of a measurement group whose
+samples belong to people; \code{\link[=react_clinical_signal_targets]{react_clinical_signal_targets()}} lists the
+groups (\code{table}) and their feature names. In \code{signal$loadings}, \code{table}
+is the omics source (\code{"metabolomics_rpos"}, \code{"lipids"}) or, where a source
+holds several platforms, \code{"<source>/<platform>"} (\code{"proteomics/LCMS"},
+\code{"proteomics/Olink"}, \code{"proteomics/Alamar"}), and \code{feature} is the
+feature's name in any of the group's tables. Every table of the group
+(wide, long and stacked, raw and normalised values) then carries the same
+blended values, at both visits, with each feature's released distribution
+unchanged.
 }
