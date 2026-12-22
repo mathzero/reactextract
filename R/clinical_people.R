@@ -232,11 +232,12 @@ react_clinical_subject_id <- function(SUBJECT_ID) {
     # the kit knows anchors only for registrants, so for everyone else they
     # are "(missing)" (and main-cohort membership is "No")
     anchors <- setdiff(names(main), c("SUBJECT_ID", "subject_id", "sex_code", "age", "main", "registrant",
-                                      "followup", "onset_date", grep("^rank_", names(main), value = TRUE)))
+                                      "followup", "onset_date", "survey_date", grep("^rank_", names(main), value = TRUE)))
     for (anchor in anchors) extra[[anchor]] <- "(missing)"
     # a supplied onset date also applies to people who didn't register, for
     # the population tables
     extra$onset_date <- rest$onset_date
+    extra$survey_date <- rest$survey_date
     not_main <- setdiff(.clinical_stratum_labels(profile, "main_cohort"), unique(main$main_cohort[main$main]))
     if (length(not_main) > 0L) extra$main_cohort <- not_main[[1L]]
     extra$main <- FALSE
@@ -358,6 +359,7 @@ react_clinical_subject_id <- function(SUBJECT_ID) {
   n_followup <- if (nrow(t1) == 0L) 0 else round(max(t1$n_persons_main) * scale)
   out$followup <- !is.na(out$rank_t1) & out$rank_t1 <= n_followup
   out$onset_date <- supplied$onset_date
+  out$survey_date <- supplied$survey_date
   attr(out, "flags") <- .clinical_flags(profile, out)
   attr(out, "scale") <- scale
   out
@@ -464,7 +466,9 @@ react_clinical_subject_id <- function(SUBJECT_ID) {
 # it: each interval is read from the part of its distribution that puts its
 # end date inside the dates the end date was released for, where there is
 # one (see .clinical_onset_interval()), and intervals that start from the
-# onset date share one probability, so they keep their order. Those people
+# onset date share one probability, so they keep their order. A supplied
+# survey date (`people$survey_date`) holds those dates back until the day
+# after it: the Clinical Study recruited people from the surveys. Those people
 # get no placeholder dates. Every draw is still made for everyone, from the
 # dates as they would be without supplied ones, so other people's dates don't
 # change.
@@ -539,12 +543,14 @@ react_clinical_subject_id <- function(SUBJECT_ID) {
       }
       if (any(fixed)) {
         u_fixed <- u[fixed]
+        after <- NULL
         if (from %in% roots) {
+          if (!is.null(people$survey_date)) after <- people$survey_date[fixed]
           if (is.null(shared[[from]])) shared[[from]] <- u_fixed
           u_fixed <- shared[[from]]
         }
         value[fixed] <- .clinical_onset_interval(dates[[from]][fixed], u_fixed, values,
-                                                 .clinical_date_window(profile, main_tables, to))
+                                                 .clinical_date_window(profile, main_tables, to), after)
       }
       dates[[to]] <- value
       added <- TRUE

@@ -82,7 +82,11 @@ react_wrangled <- function(path) {
 #'     registration table and the population table of infection dates (for
 #'     everyone in `people`, registrants or not), and the person's
 #'     registration, clinic and survey dates follow it, registration never
-#'     before onset (see `inst/CLINICAL_SYNTHETIC.md`).
+#'     before onset (see `inst/CLINICAL_SYNTHETIC.md`);
+#'   - `survey_date` (a `Date`): the date of the person's REACT-1/2 survey,
+#'     which the Clinical Study recruited from. Registration and the later
+#'     dates fall after it. It is used only for people with an `onset_date`,
+#'     and isn't written to any column.
 #' @param seed Random seed for synthetic tables; defaults to the source's
 #'   seed. The same source, profile, people, `n` and seed always give the same
 #'   tables, whichever `tables` are requested, and the global random number
@@ -199,6 +203,10 @@ react_clinical <- function(source, tables = "all", profile = NULL, n = NULL, peo
           .clinical_table(profile, table, frame, rows, ids[[branch_key(table$branch)]],
                           if (table$branch == "") dates else list(), baseline, keep, signal = planted)
         })
+        data <- .clinical_calculated_ldl(data)
+        if (!is.null(link)) {
+          data <- .with_stream_seed(seed, "clinical-steady", path, .clinical_keep_steady(data, make(link$t0)))
+        }
       }
       assign(path, data, envir = generated)
       data

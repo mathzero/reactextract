@@ -74,7 +74,15 @@ below.
   - In-hospital deaths; nothing happens to a person after they die in hospital.
 - **Diagnoses and procedures.** They depend on age, sex and admission type,
   following national HES 2023-24 statistics. Older patients have more
-  secondary diagnoses.
+  secondary diagnoses. A code that only one sex can have, such as a pregnancy
+  or prostate code, is never given to the other.
+- **Specialty.** `MAINSPEF` and `TRETSPEF` fit the patient: obstetrics and
+  midwifery go to women aged 15 to 49, gynaecology to women and girls from 10,
+  paediatric specialties to under-18s and elderly medicine to people aged 65
+  or over. Their age and sex are taken at the start of the spell or outpatient
+  course. How common each specialty is among the people it sees is an
+  assumption: its overall frequency divided by those people's share of
+  national hospital episodes.
 - **Outpatient courses.** A first attendance, then follow-ups in the same
   specialty and provider.
 
@@ -83,7 +91,9 @@ below.
 - **Other columns are independent of each other.** Provider, commissioner,
   HRG, geography and similar columns take plausible values chosen
   independently. Residence fields stay the same for a person. Provider and
-  specialty stay the same within a spell or outpatient course.
+  specialty stay the same within a spell or outpatient course. Specialty
+  does not follow the diagnosis, and `MAINSPEF` and `TRETSPEF` are chosen
+  separately.
 - **No link to the rest of the REACT data, unless you build one.** By
   default, test results, symptoms, pre-existing conditions, recent hospital
   attendance (`HOSP01`–`HOSP05`) and vaccination have no effect on a person's
@@ -116,8 +126,8 @@ are allowed for. In 50,000 synthetic people in each of REACT-1 rounds 8 and
 
 | | Crude | Adjusted for age group and sex |
 |---|---|---|
-| Had an admission in 2021 | 28% against 22% (odds ratio 1.4) | odds ratio close to 1 |
-| Had a diabetes code (E10–E14) | 26% against 17% (odds ratio 1.8) | odds ratio close to 1 |
+| Had an admission in 2021 | 29% against 23% (odds ratio 1.4) | odds ratio close to 1 |
+| Had a diabetes code (E10–E14) | 28% against 18% (odds ratio 1.8) | odds ratio close to 1 |
 
 Use this to practise adjusting for confounding. The figures describe the
 generator, not REACT participants.

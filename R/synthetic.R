@@ -583,12 +583,27 @@ react_synthetic <- function(profile = react_synthetic_profile(),
       # Index the permitted values: sample(k) on a one-value bin would draw
       # from 1:k instead of returning k.
       permitted <- seq.int(integer_lower, integer_upper)
+      top_age_band <- spec$bin_spec_id[[1L]] == "age_years_v1" && integer_lower == .oldest_age_band
       value[positions] <- permitted[sample.int(
-        length(permitted), length(positions), replace = TRUE
+        length(permitted), length(positions), replace = TRUE,
+        prob = if (top_age_band) .oldest_age_weights(permitted)
       )]
     }
   }
   if (is_date) as.Date(value, origin = "1970-01-01") else value
+}
+
+# The oldest age band has no upper limit in practice (85 to 120), so its ages
+# are weighted by how many people reach them: the share of people aged 85 or
+# over who are at least 85 + k is exp(-2.2 * (exp(0.0757 * k) - 1)). That
+# follows ONS estimates for the UK in mid-2020 (609,503 people aged 90 or over,
+# about 36% of those aged 85 or over; 22.8% of them were 95 or over and 2.5%
+# were 100 or over).
+.oldest_age_band <- 85L
+
+.oldest_age_weights <- function(age) {
+  reach <- function(a) exp(-2.2 * (exp(0.0757 * (a - .oldest_age_band)) - 1))
+  reach(age) - reach(age + 1)
 }
 
 .synthetic_text_value <- function(source, occurrence, n) {
@@ -921,6 +936,7 @@ react_synthetic <- function(profile = react_synthetic_profile(),
   conditions <- .apply_condition_age_gradients(data, occurrences, source, dictionary)
   data <- conditions$data
   issues[[length(issues) + 1L]] <- conditions$issues
+  data <- .apply_smoking_gradient(data, occurrences, source)
   data <- .apply_synthetic_routing(data, occurrences, dictionary)
   data <- .reapply_synthetic_outcomes(data, occurrences, source, dictionary)
   data <- .synchronise_synthetic_age_group(data, occurrences, dictionary)
@@ -952,7 +968,8 @@ react_synthetic <- function(profile = react_synthetic_profile(),
   if (!is.null(source) && !.has_participation(source)) {
     dependency_occurrences <- unique(rbind(
       dependency_occurrences,
-      .condition_context_occurrences(dictionary, selected, requested_rounds)
+      .condition_context_occurrences(dictionary, selected, requested_rounds),
+      .smoking_context_occurrences(dictionary, selected, requested_rounds)
     ))
   }
   if (!is.null(source$profile$eligibility)) {

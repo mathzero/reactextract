@@ -22,6 +22,7 @@
   n_plant <- if (is.null(plant)) 0L else nrow(plant)
   if (n_c + n_plant == 0) return(NULL)
   course_start <- pmax(.hes_day_in_month(months, courses$month), ceiling(people$birth[courses$person]))
+  course_person <- courses$person
   n_follow <- stats::rgeom(n_c, 1 / profile$appointments_per_course)
 
   course <- rep(seq_len(n_c), n_follow + 1L)
@@ -41,6 +42,7 @@
     order_in_course <- c(order_in_course, rep(1L, n_plant))
     appt <- c(appt, plant$day)
     person <- c(person, plant$person)
+    course_person <- c(course_person, plant$person)
     n_c <- n_c + n_plant
   }
   n_a <- length(appt)
@@ -78,8 +80,9 @@
   n_proc <- as.integer(.hes_sample(rules$NOPROCS, n_a))
   n_proc[is.na(n_proc)] <- 0L
   proc_record <- rep(seq_len(n_a), pmin(n_proc, 24L))
-  proc <- .hes_codes_wide(proc_record, .hes_sample(profile$op_procedures, length(proc_record)),
-                          n_a, 24L, "OPERTN_4_")
+  proc_code <- .hes_sample_by_group(as.integer(female)[proc_record], profile$op_procedures$values,
+                                    function(k) .hes_op_procedure_prob(profile, k == 1L))
+  proc <- .hes_codes_wide(proc_record, proc_code, n_a, 24L, "OPERTN_4_")
   no_proc <- proc$count == 0
   dash_share <- profile$no_procedure_dash[["op"]]
 
@@ -127,6 +130,13 @@
     out[[sprintf("OPERTN_%02d", j)]] <- ifelse(code4 %in% c("-", "-   "), "-", code4)
   }
   out$OPERTN_4_CONCAT <- ifelse(no_proc, "-", proc$concat)
+
+  # a course keeps one specialty, which fits the person's sex and age
+  start_age <- (course_start - people$birth[course_person]) / 365.25
+  course_key <- .hes_band_key(start_age, people$female[course_person], profile)
+  for (column in c("MAINSPEF", "TRETSPEF")) {
+    out[[column]] <- .hes_specialties(profile, "op", column, course_key)[course]
+  }
 
   types <- stats::setNames(profile$schema$op$type, profile$schema$op$column)
   .hes_fill_remaining(out, rules, types, n_a, person, course, appt)

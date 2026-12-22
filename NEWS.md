@@ -1,4 +1,4 @@
-# reactextract 0.7.0.9000
+# reactextract 0.7.0.9001
 
 ## Synthetic REACT-1/2 data
 
@@ -18,7 +18,27 @@
   17%), and missing economic activity in round 13 about 38% (approved 40%; was
   25%). The retained hidden levels (such as IMD quintile 1 and North East) keep
   their previous shares.
+- Cigarette smoking depends on age and sex, with a pattern taken from the
+  Health Survey for England 2019 (public statistics, not REACT); each round
+  keeps its approved share of current smokers. It was the same at every age.
+  Current smokers no longer answer "Have you ever smoked cigarettes?" in
+  REACT-2 rounds 1 and 3 to 6: in the real rounds the number not asked equals
+  the number of current smokers, but the generator had most of them answer
+  "No".
+- Ages in the open top band (85 and over) thin out as the population does,
+  following ONS estimates for mid-2020. They were spread evenly from 85 to
+  120, so over half of that band was over 100.
 - The same seed now gives different synthetic data from 0.7.0.
+
+## Synthetic hospital records
+
+- `MAINSPEF` and `TRETSPEF` fit the patient's sex and age. They were chosen
+  independently, so close to half of obstetric and gynaecology appointments
+  were in men and adults had paediatric ones.
+- A diagnosis or procedure code that only one sex can have is never given to
+  the other. Secondary diagnoses gave some men pregnancy codes, and outpatient
+  procedures ignored sex.
+- The same seed now gives different records from 0.7.0.
 
 ## Synthetic Clinical Study omics
 
@@ -104,6 +124,15 @@
   the long COVID group. For existing seeds these columns change in
   `registration_data`, `survey_t0` and `nhs_record_age_gender_ethnicity`, and
   in their `non_reacters` copies.
+- HDL and LDL cholesterol no longer add up to more than total cholesterol,
+  which they did for over a quarter of people. LDL now follows the other lipids
+  of its sample and keeps its released distribution.
+- Height and dominant hand stay the same between visits, apart from a small
+  measurement error in height. Height changed by more than 2 cm in about half
+  of the people seen twice.
+- A `people` data frame given to `react_clinical()` or
+  `react_clinical_omics()` may carry `survey_date`: people with an
+  `onset_date` then register after their REACT survey.
 - A follow-up table requested without its baseline table now has the same
   values as when every table is requested.
 

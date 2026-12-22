@@ -459,15 +459,22 @@ to the nearest 5, and the tables passed formal disclosure review.
   which have no suitable public source, are equally common at every age. See
   [`inst/CONDITION_AGE_GRADIENTS.md`](inst/CONDITION_AGE_GRADIENTS.md) for the
   sources, figures and method.
+- Age and sex patterns in cigarette smoking: current smoking is most common
+  from 25 to 34 and falls with age, and having smoked in the past rises with
+  age. The patterns come from the Health Survey for England 2019, and each
+  round keeps its approved overall share. People who smoke now are not asked
+  whether they ever did.
 - Linked hospital records whose amount and content depend on age and sex; see
   [Linked hospital records (HES)](#linked-hospital-records-hes).
-- In the Clinical Study, a person's `gender` agrees with their sex.
+- In the Clinical Study, a person's `gender` agrees with their sex, HDL and
+  LDL cholesterol add up to less than total cholesterol, and height and
+  dominant hand stay the same between visits.
 
 **Not captured**
 
 - **Other relationships between variables.** Apart from the relationships
-  above, variables are generated independently. For example, age and smoking
-  are unrelated. Pre-existing conditions do not affect PCR or antibody
+  above, variables are generated independently. For example, smoking and
+  deprivation are unrelated. Pre-existing conditions do not affect PCR or antibody
   results, and nothing in the survey data affects a person's hospital records
   except their age and sex. So, once age and sex are allowed for, any other
   comparison shows only chance differences (see below). The only exception is
@@ -497,7 +504,7 @@ each of REACT-1 rounds 8 and 17, for example:
 
 | People who reported diabetes, against those who did not | Crude | Adjusted for age group and sex |
 |---|---|---|
-| Had a hospital admission in 2021 | 28% against 22% (odds ratio 1.4) | odds ratio close to 1 |
+| Had a hospital admission in 2021 | 29% against 23% (odds ratio 1.4) | odds ratio close to 1 |
 | Had a diabetes code (E10–E14) in their HES records | 26% against 17% (odds ratio 1.8) | odds ratio close to 1 |
 
 Crude comparisons with PCR or antibody results can differ in the same way, by

@@ -8,8 +8,8 @@
 .clinical_supplied_columns <- c(lc_group = "lc_group", route = "route", study = "study",
                                 ethnicity = "ethnicity_group")
 
-# Attach the supplied anchors (as `supplied_<anchor>`, NA where none) and
-# `onset_date` to the population by SUBJECT_ID. .hes_people() keeps only the
+# Attach the supplied anchors (as `supplied_<anchor>`, NA where none),
+# `onset_date` and `survey_date` to the population by SUBJECT_ID. .hes_people() keeps only the
 # columns react_hes() reads, so they are taken from `people` again here.
 .clinical_attach_supplied <- function(population, people) {
   n <- nrow(population)
@@ -21,14 +21,16 @@
     if (supplied && column %in% names(people)) value <- as.character(people[[column]])[at]
     population[[paste0("supplied_", anchor)]] <- value
   }
-  onset <- rep(as.Date(NA), n)
-  if (supplied && "onset_date" %in% names(people)) {
-    if (!inherits(people$onset_date, "Date")) {
-      stop("`people$onset_date` must be a Date column.", call. = FALSE)
+  for (column in c("onset_date", "survey_date")) {
+    value <- rep(as.Date(NA), n)
+    if (supplied && column %in% names(people)) {
+      if (!inherits(people[[column]], "Date")) {
+        stop("`people$", column, "` must be a Date column.", call. = FALSE)
+      }
+      value <- people[[column]][at]
     }
-    onset <- people$onset_date[at]
+    population[[column]] <- value
   }
-  population$onset_date <- onset
   population
 }
 
@@ -59,7 +61,9 @@
     value <- pool[[paste0("supplied_", anchor)]]
     if (!is.null(value)) out[[anchor]] <- value[index]
   }
-  out$onset_date <- if (is.null(pool$onset_date)) rep(as.Date(NA), length(index)) else pool$onset_date[index]
+  for (column in c("onset_date", "survey_date")) {
+    out[[column]] <- if (is.null(pool[[column]])) rep(as.Date(NA), length(index)) else pool[[column]][index]
+  }
   out
 }
 
@@ -90,9 +94,17 @@
 # date inside `window` (the dates the end date was released for). Where no
 # interval does that (an onset too late or too early for the window), the
 # nearest 1% of intervals is used, so an end date is never before its start.
-.clinical_onset_interval <- function(start, u, values, window) {
+# `after` (one date per person, or NULL) is a date the end date must follow,
+# such as the REACT survey a person was recruited from.
+.clinical_onset_interval <- function(start, u, values, window, after = NULL) {
   knots <- .clinical_quantile_knots(values)
   if (is.null(knots)) return(start + NA_real_)
+  if (!is.null(after) && !is.null(window)) {
+    first <- rep(window[[1L]], length(start))
+    later <- !is.na(after) & after + 1 > first
+    first[later] <- after[later] + 1
+    window <- list(first, window[[2L]])
+  }
   low <- rep(0, length(start))
   high <- rep(1, length(start))
   if (!is.null(window)) {
@@ -106,7 +118,12 @@
     low[narrow] <- pmin(pmax(centre[narrow] - 0.005, 0), 0.99)
     high[narrow] <- low[narrow] + 0.01
   }
-  start + round(stats::approx(knots$p, knots$x, xout = low + u * (high - low), ties = "ordered")$y)
+  end <- start + round(stats::approx(knots$p, knots$x, xout = low + u * (high - low), ties = "ordered")$y)
+  if (!is.null(after)) {
+    early <- !is.na(after) & !is.na(end) & end <= after
+    end[early] <- after[early] + 1
+  }
+  end
 }
 
 # What the timing intervals say about onset, kept with the dates for

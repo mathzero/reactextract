@@ -318,6 +318,11 @@
   out$OPERTN_3_CONCAT <- ifelse(none, "-", gsub("([A-Z][0-9]{2})[0-9]", "\\1", proc$concat))
   out$OPERTN_COUNT <- ifelse(none, NA, proc$count)
 
+  # a spell keeps one specialty, which fits the patient's sex and age
+  for (column in c("MAINSPEF", "TRETSPEF")) {
+    out[[column]] <- .hes_specialties(profile, "apc", column, ep_key[first])[s]
+  }
+
   # 9. every other column from REACT or artificial-HES value frequencies
   types <- stats::setNames(profile$schema$apc$type, profile$schema$apc$column)
   out <- .hes_fill_remaining(out, rules, types, n_e, person, s, episode_start,

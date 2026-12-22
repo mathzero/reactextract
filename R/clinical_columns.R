@@ -433,6 +433,66 @@
   data
 }
 
+# LDL cholesterol follows the other lipids of the same sample. The drawn LDL
+# values are handed out in the order of the Friedewald estimate laboratories
+# use (in mmol/L: total cholesterol - HDL - triglycerides / 2.2), so LDL keeps
+# its released distribution. The rest of total cholesterol is carried by other
+# particles, so an LDL that leaves less than 0.1 for them is lowered to that,
+# but not below the lowest drawn LDL; total cholesterol is raised for the few
+# people where even that is too much.
+.clinical_calculated_ldl <- function(data) {
+  lipids <- c("cholesterol", "hdl", "ldl")
+  if (!all(c(lipids, "triglycerides") %in% names(data))) return(data)
+  complete <- which(rowSums(is.na(data[lipids]) | data[lipids] < 0) == 0)
+  if (length(complete) < 2L) return(data)
+  total <- data$cholesterol[complete]
+  hdl <- data$hdl[complete]
+  triglycerides <- data$triglycerides[complete]
+  known <- !is.na(triglycerides) & triglycerides >= 0
+  triglycerides[!known] <- if (any(known)) stats::median(triglycerides[known]) else 0
+  drawn <- sort(data$ldl[complete])
+  ldl <- drawn[rank(total - hdl - triglycerides / 2.2, ties.method = "first")]
+  ldl <- pmin(ldl, pmax(round(total - hdl - 0.1, 2), drawn[[1L]]))
+  data$ldl[complete] <- ldl
+  data$cholesterol[complete] <- pmax(total, round(hdl + ldl + 0.1, 2))
+  data
+}
+
+# Adults' height and dominant hand don't change between visits, so a follow-up
+# table keeps the baseline values wherever both visits have one. The visit
+# correlations can't do that: 0.98 for height still leaves changes of several
+# centimetres. Height differs by measurement error only (standard deviation
+# 0.5 cm, an assumption).
+.clinical_steady_columns <- c(height_cm = 0.5, height_m = 0.005, grip_dominant_hand = 0)
+
+.clinical_keep_steady <- function(data, baseline) {
+  key <- names(data)[.clinical_is_person_key(names(data))]
+  base_key <- names(baseline)[.clinical_is_person_key(names(baseline))]
+  if (length(key) != 1L || length(base_key) != 1L) return(data)
+  at <- match(as.character(data[[key]]), as.character(baseline[[base_key]]))
+  for (column in intersect(names(.clinical_steady_columns), intersect(names(data), names(baseline)))) {
+    value <- data[[column]]
+    first <- baseline[[column]][at]
+    error <- .clinical_steady_columns[[column]]
+    known <- !is.na(value) & !is.na(first)
+    if (error > 0) {
+      # missing codes are negative and stay as drawn
+      known <- known & value > 0 & first > 0
+      decimals <- if (any(known)) .clinical_decimals(first[known]) else 0L
+      first <- round(first + stats::rnorm(length(first), sd = error), decimals)
+    }
+    value[known] <- first[known]
+    data[[column]] <- value
+  }
+  data
+}
+
+# Most decimal places (up to 3) needed to write the values
+.clinical_decimals <- function(x) {
+  for (decimals in 0:2) if (all(abs(x - round(x, decimals)) < 1e-8)) return(decimals)
+  3L
+}
+
 # Mid-rank percentiles of values (categorical values ranked by their level
 # order), for linking a follow-up value to its baseline value
 .clinical_percentile <- function(value, levels = character()) {
