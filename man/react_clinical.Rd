@@ -51,7 +51,11 @@ date. It is written to the onset and infection date columns of the
 registration table and the population table of infection dates (for
 everyone in \code{people}, registrants or not), and the person's
 registration, clinic and survey dates follow it, registration never
-before onset (see \code{inst/CLINICAL_SYNTHETIC.md}).
+before onset (see \code{inst/CLINICAL_SYNTHETIC.md});
+\item \code{survey_date} (a \code{Date}): the date of the person's REACT-1/2 survey,
+which the Clinical Study recruited from. Registration and the later
+dates fall after it. It is used only for people with an \code{onset_date},
+and isn't written to any column.
 }}
 
 \item{seed}{Random seed for synthetic tables; defaults to the source's

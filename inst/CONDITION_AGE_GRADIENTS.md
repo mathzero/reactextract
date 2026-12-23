@@ -89,6 +89,23 @@ The calibration for each round is recorded in the extraction manifest
 (`synthetic_condition_calibration`), with the checksum of the gradient table
 (`synthetic_condition_gradients_sha256`).
 
+## Cigarette smoking
+
+Two smoking questions follow age and sex in the same way, from one more public
+source: the Health Survey for England 2019 (NHS Digital, *Adults' health-related
+behaviours*, Table 2, 15 December 2020; Open Government Licence v3.0),
+[HSE19-Adult-health-behaviours-tab.xlsx](https://files.digital.nhs.uk/2E/B925DF/HSE19-Adult-health-behaviours-tab.xlsx).
+Its figures by sex and seven age bands from 16 are in `R/smoking.R`.
+
+- "Do you currently smoke cigarettes?" uses the share who smoke now, and "Have
+  you ever smoked cigarettes?" the share of the rest who used to smoke
+  regularly. Children take the figure for ages 16 to 24.
+- Only the differences between ages and sexes are used. Each round keeps its
+  own approved share of "Yes".
+- People who smoke now are not asked whether they ever did, so they have the
+  "not applicable" code there.
+- Smoking is not related to the conditions, except through age and sex.
+
 ## Reproducibility
 
 The same synthetic source and seed give the same people and values. Random
@@ -114,9 +131,9 @@ separate extractions and `react_hes()`.
 - Conditions are related to age, sex and each other, but not to the outcomes
   (PCR or antibody positivity), to synthetic hospital records from
   `react_hes()`, or to other variables such as smoking, deprivation, ethnicity
-  or BMI. Because the outcomes and hospital records also depend on age, crude
-  comparisons with them show differences that disappear once age and sex are
-  allowed for (see `HES_SYNTHETIC.md`).
+  or BMI. Because the outcomes, smoking and hospital records also depend on
+  age, crude comparisons with them show differences that disappear once age and
+  sex are allowed for (see `HES_SYNTHETIC.md`).
 - The shared tendency *z* is a modelling device chosen to keep the profile's
   "None of these" share. It is not estimated from data on which conditions occur
   together, and it gives every pair of conditions the same kind of association.

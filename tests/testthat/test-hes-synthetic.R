@@ -130,3 +130,50 @@ test_that("the HES profile is loaded only with its approval record", {
   expect_identical(approval$approval_status, "formally_approved")
   expect_identical(approval$profile_sha256, .hes_profile_sha256)
 })
+
+test_that("diagnoses, procedures and specialties fit the person's sex and age", {
+  # outpatient records have no SEX column, so sex comes from the person; the
+  # people whose sex wasn't given are left out
+  sex_of <- function(d) c(Male = "1", Female = "2")[people$sex[match(d$SUBJECT_ID, people$SUBJECT_ID)]]
+  codes_of <- function(d, column, sex) unlist(strsplit(d[[column]][sex_of(d) %in% sex], ",", fixed = TRUE))
+  for (d in list(apc, op)) {
+    expect_gt(length(codes_of(d, "DIAG_4_CONCAT", "1")), 1000)
+    expect_false(any(.hes_other_sex(codes_of(d, "DIAG_4_CONCAT", "1"), FALSE)))
+    expect_false(any(.hes_other_sex(codes_of(d, "DIAG_4_CONCAT", "2"), TRUE)))
+    expect_false(any(.hes_other_sex(codes_of(d, "OPERTN_4_CONCAT", "1"), FALSE, "procedure")))
+    expect_false(any(.hes_other_sex(codes_of(d, "OPERTN_4_CONCAT", "2"), TRUE, "procedure")))
+  }
+  groups <- .hes_specialty_groups
+  womens <- c(groups$obstetric$codes, groups$gynaecology$codes)
+  for (column in c("MAINSPEF", "TRETSPEF")) {
+    for (d in list(apc, op)) {
+      expect_false(any(sex_of(d) %in% "1" & d[[column]] %in% womens), label = column)
+      expect_true(any(sex_of(d) %in% "2" & d[[column]] %in% womens), label = column)
+    }
+    # a follow-up appointment can come after an 18th birthday, so outpatient
+    # specialties are checked at the first attendance
+    age <- ifelse(apc$ADMIAGE >= 7000, 0, apc$ADMIAGE)
+    one_episode <- apc$EPIORDER == 1
+    expect_true(all(age[one_episode & apc[[column]] %in% groups$child$codes] <= 18), label = column)
+    expect_true(all(age[one_episode & apc[[column]] %in% groups$older$codes] >= 64), label = column)
+    first <- op$FIRSTATT %in% c("1", "3") & op$ACTIVAGE < 7000
+    expect_true(all(op$ACTIVAGE[first & op[[column]] %in% groups$child$codes] <= 18), label = column)
+    # one specialty per spell
+    expect_true(all(tapply(apc[[column]], paste(apc$SUBJECT_ID, apc$ADMIDATE), function(x) length(unique(x)) == 1)))
+  }
+})
+
+test_that("specialty weights keep the released frequencies among people they see", {
+  p <- .hes_specialty_prob(profile, "op", "TRETSPEF", findInterval(30, profile$age_bands), TRUE)
+  rule <- profile$fill_rules$op$TRETSPEF
+  expect_equal(sum(p), 1)
+  expect_length(p, length(rule$values))
+  # women of 30: obstetrics is raised, paediatrics and elderly medicine are out
+  expect_gt(p[rule$values == "501"], rule$prob[rule$values == "501"])
+  expect_equal(p[rule$values %in% c("420", "430")], c(0, 0))
+  man <- .hes_specialty_prob(profile, "op", "TRETSPEF", findInterval(30, profile$age_bands), FALSE)
+  expect_equal(sum(man[rule$values %in% c("501", "502", "503", "560")]), 0)
+  # England's activity, by sex, adds up
+  bands <- profile$age_bands
+  expect_equal(.hes_activity_share(profile, bands, "female") + .hes_activity_share(profile, bands, "male"), 1)
+})

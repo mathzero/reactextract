@@ -596,3 +596,63 @@ test_that("the bundled profile takes supplied anchors, onset dates and a signal"
                     "metabolomics_rneg", "lipids", "clinic_data/assay/assay_t0") %in% targets$table))
   expect_true(all(paste(loadings$table, loadings$feature) %in% paste(targets$table, targets$feature)))
 })
+
+test_that("registration follows a supplied survey date", {
+  skip_if(!has_bundled, "No bundled clinical profile")
+  bundled <- react_clinical_profile("")
+  m <- 2000L
+  cohort <- invented_people(m, seed = 13L)
+  k <- seq_len(m)
+  cohort$onset_date <- as.Date("2020-03-01") + (k * 53L) %% 330L
+  src <- react_synthetic(n_per_round = 10L, seed = 11L)
+  wanted <- c("registration_data", "clinic_data/clinical_tests")
+  before <- react_clinical(src, wanted, profile = bundled, n = m, people = cohort)
+  cohort$survey_date <- as.Date("2020-06-20") + (k * 31L) %% 400L
+  cohort$survey_date[k %% 7L == 0L] <- NA
+  after <- react_clinical(src, wanted, profile = bundled, n = m, people = cohort)
+  reg <- after$registration_data
+  survey <- cohort$survey_date[match(reg$subject_id, react_clinical_subject_id(cohort$SUBJECT_ID))]
+  has <- !is.na(survey)
+  expect_true(all(reg$registration_date[has] > survey[has]))
+  # inside the released registration period, and unchanged where no survey
+  # date was given or the survey came before that period
+  expect_true(all(format(reg$registration_date, "%Y") == "2021"))
+  same <- !has | survey < as.Date("2021-01-01")
+  expect_identical(reg$registration_date[same], before$registration_data$registration_date[same])
+  visit <- after$clinic_data$clinical_tests$clinical_tests_t0
+  registered <- reg$registration_date[match(visit$subject_id, reg$subject_id)]
+  expect_true(all(visit$clinic_date >= registered, na.rm = TRUE))
+  cohort$survey_date <- as.character(cohort$survey_date)
+  expect_error(react_clinical(src, wanted, profile = bundled, n = m, people = cohort), "survey_date` must be a Date")
+})
+
+test_that("lipids add up, and height and dominant hand stay the same between visits", {
+  skip_if(!has_bundled, "No bundled clinical profile")
+  bundled <- react_clinical_profile("")
+  src <- react_synthetic(n_per_round = 10L, seed = 11L)
+  out <- react_clinical(src, "clinic_data", profile = bundled, n = 4000L, people = invented_people(4000L, seed = 14L))
+  for (visit in c("assay_t0", "assay_t1")) {
+    d <- out$clinic_data$assay[[visit]]
+    expect_true(all(d$hdl + d$ldl <= d$cholesterol + 1e-8, na.rm = TRUE), label = visit)
+    # LDL keeps its place: strongly related to total cholesterol, not to HDL
+    expect_gt(stats::cor(d$ldl, d$cholesterol, use = "complete.obs", method = "spearman"), 0.8)
+    expect_lt(abs(stats::cor(d$ldl, d$hdl, use = "complete.obs", method = "spearman")), 0.2)
+  }
+  released <- unlist(bundled$numeric[bundled$numeric$table == "clinic_data/assay/assay_t0" &
+                                       bundled$numeric$column == "ldl" & bundled$numeric$stratum_var == "all",
+                                     .clinical_quantile_columns])
+  made <- stats::quantile(out$clinic_data$assay$assay_t0$ldl, .clinical_quantile_probs, na.rm = TRUE)
+  expect_lt(max(abs(made - released)), 0.3)
+  tests <- out$clinic_data$clinical_tests
+  both <- merge(tests$clinical_tests_t0, tests$clinical_tests_t1, by = "subject_id")
+  expect_gt(nrow(both), 100L)
+  expect_lt(max(abs(both$height_cm.x - both$height_cm.y), na.rm = TRUE), 3)
+  hands <- !is.na(both$grip_dominant_hand.x) & !is.na(both$grip_dominant_hand.y)
+  expect_identical(both$grip_dominant_hand.x[hands], both$grip_dominant_hand.y[hands])
+  # a table without lipids is left alone, and a missing one is allowed for
+  expect_identical(.clinical_calculated_ldl(data.frame(hdl = 1)), data.frame(hdl = 1))
+  some <- data.frame(cholesterol = c(5, 4, NA), hdl = c(1, 2.5, 1), ldl = c(3, 3.5, 2), triglycerides = c(1, NA, 1))
+  fixed <- .clinical_calculated_ldl(some)
+  expect_true(all(fixed$hdl + fixed$ldl <= fixed$cholesterol, na.rm = TRUE))
+  expect_identical(fixed$ldl[3], 2)
+})

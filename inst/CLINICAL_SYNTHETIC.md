@@ -174,6 +174,7 @@ optional, and a missing value leaves that person's draw as it is.
 | `study` | study anchor | `"REACT-1"`, `"REACT-2"` |
 | `ethnicity_group` | ethnicity anchor | `"asian"`, `"black"`, `"mixed"`, `"other"`, `"white"` |
 | `onset_date` (a `Date`) | symptom-onset or infection date | any date |
+| `survey_date` (a `Date`) | earliest registration: the day after it | any date; used only with `onset_date` |
 
 The ethnicity anchor has its own column because `ethnicity` already holds the
 reactextract label or HES code that `react_hes()` reads; `ethnicity` isn't
@@ -234,6 +235,12 @@ that, later than the real visits. Intervals that start from the
 onset date share one probability, so they keep their order (registration
 before the baseline blood sample, for example). Then, for these people only:
 
+- with a supplied `survey_date`, registration and the baseline blood sample
+  fall after it. The Clinical Study recruited people from the REACT surveys,
+  so nobody registered before theirs. The interval is read from the part of
+  its distribution that ends after the survey, so people surveyed late
+  register late; a survey after the registration period gives a registration
+  outside its released months. The survey date isn't written to any column;
 - a visit's date is never before its floor: the registration date for the
   baseline visit, the baseline visit's date for the follow-up visit;
 - any other date in a table of that visit (the survey date, screening and
@@ -247,6 +254,22 @@ without supplied ones. Dates that no interval reaches and that aren't in a
 visit's table (vaccination dates, `when_positive`, the REACT-1/2 component
 dates such as `react_covidb_date`, Pillar 2 test dates) are still drawn from
 their own months and don't follow the supplied date.
+
+## Values that agree with each other
+
+Columns are drawn from their own distributions, linked by rank correlations.
+That is not enough where two values have to agree, so two rules are applied to
+each table afterwards:
+
+- **Lipids.** LDL is handed out in the order of the Friedewald estimate from
+  the same sample (total cholesterol less HDL less triglycerides / 2.2, in
+  mmol/L), so it keeps its released distribution to within about 0.2 mmol/L.
+  HDL and LDL never add up to more than total cholesterol.
+- **Height and dominant hand.** At follow-up, `height_cm`, `height_m` and
+  `grip_dominant_hand` keep the person's baseline value where both visits have
+  one. Height differs by a measurement error with a standard deviation of 0.5
+  cm (an assumption). Weight, waist and grip strength still change with the
+  released correlation between visits.
 
 ## Planted signal
 
